@@ -1,0 +1,72 @@
+// A conversation from `zurafa-orch follow` lines, as turns: the Swift package's ChatModel. No DOM, so it runs under node --test.
+(function (root) {
+  /** Adds one `zurafa-orch follow` line to a chat. */
+  function chatLine(chat, v) {
+    if (v.kind === 'mode') chat.statusOnly = v.mode === 'status';
+    else if (v.kind === 'settings') { for (const k of ['model', 'effort', 'mode']) if (v[k]) chat.settings[k] = v[k]; }
+    else if (v.kind === 'usage') {
+      if (v.window > 0 && v.context !== undefined) chat.usage.context = v.context / v.window;
+      if (v.limit !== undefined) chat.usage.limit = v.limit / 100;
+      if (v.limitMinutes) chat.usage.hours = Math.floor(v.limitMinutes / 60);
+    }
+    else if (v.kind === 'result') {
+      const item = chat.byId.get(v.for);
+      if (item) Object.assign(item, { result: v.text || '', ok: v.ok !== false, end: v.at });
+    } else if (['user', 'assistant', 'tool'].includes(v.kind) && v.id && !chat.byId.has(v.id)) {
+      const item = { ...v, ok: true };
+      chat.byId.set(v.id, item);
+      chat.items.push(item);
+    }
+    return chat;
+  }
+  const newChat = () => ({ items: [], byId: new Map(), from: 0, statusOnly: false, settings: {}, usage: {} });
+
+  function turns(items, live) {
+    const out = [];
+    for (const i of items) {
+      if (i.kind === 'user') { out.push({ id: i.id, user: i, work: [] }); continue; }
+      if (!out.length) out.push({ id: 'start', work: [] });
+      out[out.length - 1].work.push(i);
+    }
+    out.forEach((t, n) => { if (!(live && n === out.length - 1) && t.work.at(-1)?.kind === 'assistant') t.answer = t.work.pop(); });
+    return out;
+  }
+  /** What the agent says, and the calls it makes in between as one group each. */
+  function steps(work) {
+    const out = [];
+    for (const i of work) { if (i.kind === 'tool' && out.at(-1)?.[0].kind === 'tool') out.at(-1).push(i); else out.push([i]); }
+    return out;
+  }
+  function summary(items) {
+    const kinds = { command: 'bash shell exec exec_command local_shell terminal execute_code', read: 'read view notebookread read_file', search: 'grep glob search find ls search_files', web: 'webfetch websearch web_search fetch' };
+    const n = new Map();
+    for (const i of items) {
+      if (i.edits?.length) continue;
+      const k = Object.keys(kinds).find((x) => kinds[x].split(' ').includes((i.tool || '').toLowerCase())) || 'other';
+      n.set(k, (n.get(k) || 0) + 1);
+    }
+    const files = new Set(items.flatMap((i) => i.edits || []).map((e) => e.path)).size;
+    if (files) n.set('edit', files);
+    const say = { command: (c, s) => `ran ${c} command${s}`, read: (c, s) => `read ${c} file${s}`, search: (c, s) => `searched ${c} time${s}`, web: (c, s) => `looked up ${c} page${s}`, edit: (c, s) => `edited ${c} file${s}`, other: (c, s) => `used ${c} other tool${s}` };
+    const text = [...n].map(([k, c]) => say[k](c, c === 1 ? '' : 's')).join(' · ');
+    return text && text[0].toUpperCase() + text.slice(1);
+  }
+  /** Lines an edit adds and removes, past the lines its start and end share. */
+  function counts(edits) {
+    const t = { added: 0, removed: 0 };
+    for (const e of edits || []) {
+      const lines = (s) => { const l = (s || '').split('\n'); if (l.at(-1) === '') l.pop(); return l; };
+      const a = lines(e.old), b = lines(e.new);
+      while (a.length && b.length && a[0] === b[0]) { a.shift(); b.shift(); }
+      while (a.length && b.length && a.at(-1) === b.at(-1)) { a.pop(); b.pop(); }
+      t.removed += a.length; t.added += b.length;
+    }
+    return t;
+  }
+  function duration(ms) {
+    const s = Math.max(1, Math.round(ms / 1000));
+    return s < 60 ? `${s}s` : s % 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s / 60}m`;
+  }
+  root.ChatModel = { chatLine, newChat, turns, steps, summary, counts, duration };
+  if (typeof module !== 'undefined') module.exports = root.ChatModel;
+})(globalThis);

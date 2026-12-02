@@ -1,7 +1,7 @@
 # zurafa-chat
 
-A chat for the coding agents that run in a terminal (Claude Code, Codex, Pi and others), as a Swift package
-for macOS 14 and iOS 17. It is the chat of [Zurafa](https://github.com/devjasha/Zurafa), and it knows no
+A chat for the coding agents that run in a terminal (Claude Code, Codex, Pi and others): a Swift package
+for macOS 14 and iOS 17, and plain JavaScript for web views (Zurafa for Windows). It is the chat of [Zurafa](https://github.com/devjasha/Zurafa), and it knows no
 Zurafa types. The chat views are macOS only; iOS gets the model, the motion and the avatars.
 
 A terminal gives it:
@@ -13,7 +13,7 @@ A terminal gives it:
 
 Zurafa's connection is `PaneFeed.swift` and `Workspace.chatHost`.
 
-## Use
+## Swift
 
     .package(url: "https://github.com/devjasha/zurafa-chat", branch: "main")
     .product(name: "AgentChat", package: "zurafa-chat")
@@ -23,6 +23,30 @@ Pin a `revision` instead of the branch for anything you ship. To try local edits
 
 An app bundle must carry `AgentChat_AgentChat.bundle` and `Highlightr_Highlightr.bundle` in its Resources.
 
+## JavaScript
+
+`web/` is the same chat for a browser window, with no build step and no dependencies:
+
+    "zurafa-chat": "github:devjasha/zurafa-chat#<commit>"
+
+    <link rel="stylesheet" href="node_modules/zurafa-chat/web/chat.css">
+    <script src="node_modules/zurafa-chat/web/chat-model.js"></script>
+    <script src="node_modules/zurafa-chat/web/chat.js"></script>
+
+Call `ZurafaChat.setup` once with the app's `icon`, `glyph`, `spinner`, `tool`, `pop` and `popRow`, plus
+`title(agent)`, `branch(path)`, `copy(text)` and `open(url)`. Then `new ZurafaChat.Chat(host, key)` for each pane,
+and put its `box` in the page. The host:
+
+- `meta()`: the pane now: `{ agent, program, agentName, state, path, permission, record: { msg } }`
+- `read(from)`: transcript lines from an index, as `{ lines, next }`
+- `type(text)`: sends a message; resolves to a problem to show, or nothing
+- `press(keys)`, `answerPermission(ok)`, `showTerminal()`, `change({ model, effort, mode })`
+
+The page defines the colors and fonts (`--ink`, `--soft`, `--accent`, `--i3`, `--i6`, `--i10`, `--i50`, `--mono`),
+`.btn`, `.spinner` and the `spin`, `pulse` and `shimmer` animations. `composer`, `controls` and `footer` are
+exported for a new-chat screen. Zurafa's connection is `apps/windows/renderer.js` (`chatHost`).
+
 ## Test
 
     swift test
+    npm test

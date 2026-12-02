@@ -1,0 +1,10 @@
+{
+  "name": "zurafa-chat",
+  "version": "0.1.0",
+  "description": "The agent chat of Zurafa, for web views such as Electron",
+  "license": "UNLICENSED",
+  "files": ["web/chat-model.js", "web/chat.js", "web/chat.css"],
+  "scripts": {
+    "test": "node --test web/test.js"
+  }
+}
