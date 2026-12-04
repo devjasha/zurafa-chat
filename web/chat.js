@@ -5,7 +5,7 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const add = (e, ...kids) => { e.append(...kids.filter((k) => k !== null && k !== undefined && k !== false && k !== 0)); return e; };
   /** What the app gives every chat: its icons and popovers, an agent's name, and copying, opening and a folder's git branch. */
-  const app = { icon: null, glyph: null, spinner: null, tool: null, pop: null, popRow: null, title: (agent) => agent, branch: async () => null, copy() {}, open() {} };
+  const app = { icon: null, glyph: null, spinner: null, tool: null, pop: null, popRow: null, title: (agent) => agent, branch: async () => null, models: async () => null, copy() {}, open() {} };
 const Catalog = {
   claude: [['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5'], ['claude-fable-5-1', 'Fable 5.1']],
   efforts: { claude: ['low', 'medium', 'high', 'xhigh', 'max'], codex: ['low', 'medium', 'high', 'xhigh', 'max'], pi: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'] },
@@ -47,6 +47,14 @@ function markdown(text) {
   return out;
 }
 
+/** Asks the app for an agent's models (Pi's depend on its logins), again after half a minute. */
+const modelsRead = {};
+function loadModels(agent) {
+  if (Date.now() - (modelsRead[agent] || 0) < 30000) return;
+  modelsRead[agent] = Date.now();
+  app.models(agent).then((list) => { if (list?.length) Catalog[agent] = list; }, () => {});
+}
+
 /** The composer's chips. `change` null shows them without letting them change. */
 function controls(agent, settings, change, pickAgent) {
   const box = el('div', 'chips'), known = Object.hasOwn(Catalog.efforts, agent);
@@ -55,9 +63,10 @@ function controls(agent, settings, change, pickAgent) {
   const group = (t) => el('div', 'group', t), note = !change && el('p', 'group', 'This agent takes these only when it starts: pick them in a new chat.');
   if (pickAgent) chip('Agent', [app.glyph(agent, 14), el('span', '', app.title(agent)), app.icon('chevdown', 9)], () => menu(...Object.keys(Catalog.efforts).map((a) => app.popRow({ title: app.title(a), on: a === agent, check: true, click: () => pickAgent(a) }))));
   if (!known) return box;
-  const models = Object.hasOwn(Catalog, agent) ? Catalog[agent] : [], name = (id) => models.find((m) => m[0] === id)?.[1] || id.split('/').pop();
+  loadModels(agent);
+  const models = () => Catalog[agent] || [], name = (id) => models().find((m) => m[0] === id)?.[1] || id.split('/').pop();
   chip('Model and reasoning', [!pickAgent && app.glyph(agent, 14), el('span', '', settings.model ? name(settings.model) : 'Default model'), settings.effort && el('small', '', cap(settings.effort)), app.icon('chevdown', 9)], () => menu(
-    models.length && group('Model'), ...models.map(([id, t]) => app.popRow({ title: t, on: id === settings.model, check: true, disabled: !change, click: () => change({ model: id }) })),
+    models().length && group('Model'), ...models().map(([id, t, provider]) => app.popRow({ title: t, trailing: provider, on: id === settings.model, check: true, disabled: !change, click: () => change({ model: id }) })),
     group('Reasoning'), ...Catalog.efforts[agent].map((e) => app.popRow({ title: cap(e), on: e === settings.effort, check: true, disabled: !change, click: () => change({ effort: e }) })), note));
   if (agent !== 'pi') {
     const now = Catalog.modes.find((m) => m[0] === settings.mode);

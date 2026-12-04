@@ -2,11 +2,11 @@
 import SwiftUI
 
 /// The models each agent offers: Claude Code's are fixed, Codex lists its own in
-/// ~/.codex/models_cache.json, Pi prints its catalog (`pi --list-models`, read once).
+/// ~/.codex/models_cache.json, Pi prints its catalog (`pi --list-models`, read again after half a minute so a new login or provider turns up).
 @MainActor final class ModelCatalog: ObservableObject {
     static let shared = ModelCatalog()
     @Published private(set) var pi: [AgentModel] = []
-    private var piLoading = false
+    private var piRead = Date.distantPast
 
     static let agents = ["claude", "codex", "pi"]
     static func title(_ agent: String) -> String { agent == "claude" ? "Claude Code" : agent.capitalized }
@@ -50,8 +50,8 @@ import SwiftUI
     }()
 
     private func loadPi() {
-        guard pi.isEmpty, !piLoading else { return }
-        piLoading = true
+        guard Date().timeIntervalSince(piRead) > 30 else { return }
+        piRead = Date()
         Task {
             let table = await Task.detached { () -> String in
                 let p = Process(), out = Pipe()
@@ -65,11 +65,11 @@ import SwiftUI
                 p.waitUntilExit()
                 return String(data: data, encoding: .utf8) ?? ""
             }.value
-            pi = table.split(separator: "\n").dropFirst().compactMap { line in
+            let list = table.split(separator: "\n").dropFirst().compactMap { line in
                 let cols = line.split(separator: " ", omittingEmptySubsequences: true)
                 return cols.count >= 2 ? AgentModel(id: "\(cols[0])/\(cols[1])", name: String(cols[1])) : nil
             }
-            piLoading = false
+            if !list.isEmpty { pi = list } // a failed run keeps the last list
         }
     }
 }
@@ -224,7 +224,7 @@ public struct AgentControls: View {
                         let shown = query.isEmpty ? all : all.filter { $0.name.localizedCaseInsensitiveContains(query) || $0.id.localizedCaseInsensitiveContains(query) }
                         if all.isEmpty { Text(agent == "pi" ? "Loading Pi's models…" : "No models listed").foregroundStyle(.secondary).padding(10) }
                         ForEach(shown) { m in
-                            PopRow(title: m.name, selected: m.id == settings.model, check: true) { change?(AgentSettings(model: m.id)); open = nil }
+                            PopRow(title: m.name, trailing: agent == "pi" ? String(m.id.prefix { $0 != "/" }) : nil, selected: m.id == settings.model, check: true) { change?(AgentSettings(model: m.id)); open = nil }
                                 .disabled(change == nil)
                         }
                     }
