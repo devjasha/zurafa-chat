@@ -220,6 +220,25 @@ private struct QuestionCard: View {
     }
 }
 
+/// A Zur's picture, round; it bobs gently while the Zur works.
+struct ChatPhoto: View {
+    let image: NSImage
+    let working: Bool
+    var body: some View {
+        let face = Image(nsImage: image).resizable().scaledToFill().clipShape(Circle())
+        if working {
+            PhaseAnimator([0.0, -2.0]) { y in face.offset(y: y) } animation: { _ in .easeInOut(duration: 0.5) }
+        } else {
+            face
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// Set on a Zur's chat: its turns show this picture in place of the agent's glyph, also while it works.
+    @Entry public var chatPhoto: NSImage?
+}
+
 /// The agent's brand mark in its brand color.
 struct AgentGlyph: View {
     let icon: ChatIcon
@@ -240,6 +259,7 @@ public struct TurnView: View, Equatable {
     @State private var open: Bool?
     @State private var hover = false
     @Environment(\.pixelAvatar) private var avatar
+    @Environment(\.chatPhoto) private var photo
 
     /// A finished turn shows only the agent's name and glyph from its pane; the live one also its status.
     public static func == (a: Self, b: Self) -> Bool {
@@ -260,8 +280,8 @@ public struct TurnView: View, Equatable {
                 UserBubble(text: user.text)
                     .transition(.asymmetric(insertion: .scale(scale: 0.9, anchor: .bottomTrailing).combined(with: .opacity), removal: .opacity))
             }
-            // With an avatar (Hermes) every answer shows it, work or not.
-            if live || !turn.work.isEmpty || (avatar != nil && turn.answer != nil) {
+            // With an avatar (Hermes) or a picture (a Zur) every answer shows it, work or not.
+            if live || !turn.work.isEmpty || ((avatar != nil || photo != nil) && turn.answer != nil) {
                 FoldLine(agent: agent, title: title, live: live, start: turn.start,
                          open: Binding(get: { shown }, set: { open = $0 }), expandable: !turn.work.isEmpty)
                 if shown {
@@ -325,13 +345,16 @@ private struct FoldLine: View {
     @State private var hover = false
     @State private var finished = 0
     @Environment(\.pixelAvatar) private var avatar
+    @Environment(\.chatPhoto) private var photo
 
     var body: some View {
         Button { if expandable { withAnimation(.easeOut(duration: 0.15)) { open.toggle() } } } label: {
             HStack(spacing: 6) {
                 ZStack {
                     Group {
-                        if live {
+                        if let photo {
+                            ChatPhoto(image: photo, working: live)
+                        } else if live {
                             WorkingStar(waiting: agent.state == .blocked).transition(.scale(scale: 0.3).combined(with: .opacity))
                         } else {
                             Group {
@@ -347,7 +370,7 @@ private struct FoldLine: View {
                         .foregroundStyle(Theme.ink.opacity(0.45))
                         .opacity(open || (expandable && hover) ? 1 : 0)
                 }
-                .frame(width: 14, height: 14)
+                .frame(width: photo == nil ? 14 : 20, height: photo == nil ? 14 : 20)
                 .animation(.spring(duration: 0.4, bounce: 0.5), value: live)
                 if live {
                     TimelineView(.periodic(from: .now, by: 1)) { ctx in
