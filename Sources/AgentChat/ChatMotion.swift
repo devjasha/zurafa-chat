@@ -162,6 +162,71 @@ public struct HopDots: View {
     }
 }
 
+/// An agent's message that just came in streams in: its text shows from the top down behind a soft edge,
+/// at about reading speed. Timed from `since`, so a row rebuilt meanwhile carries on where it was.
+public struct StreamIn: ViewModifier {
+    let since: Date?
+    let length: Int
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var done = false
+
+    /// Long messages take longer, within bounds: about 900 characters a second.
+    static func duration(_ length: Int) -> Double { min(max(Double(length) / 900, 0.6), 2.4) }
+
+    public func body(content: Content) -> some View {
+        let duration = Self.duration(length)
+        if let since, !still, !done, Date().timeIntervalSince(since) < duration {
+            TimelineView(.animation) { ctx in
+                let p = min(max(ctx.date.timeIntervalSince(since) / duration, 0), 1)
+                content.mask {
+                    GeometryReader { g in
+                        // The soft edge is about three lines tall, whatever the message's height.
+                        let edge = 48 / max(g.size.height, 1), front = p * (1 + edge)
+                        LinearGradient(colors: [.black, .clear], startPoint: UnitPoint(x: 0.5, y: front - edge), endPoint: UnitPoint(x: 0.5, y: front))
+                    }
+                }
+            }
+            .task {
+                try? await Task.sleep(for: .seconds(duration - Date().timeIntervalSince(since)))
+                done = true
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// An agent's message that just came in flies in: it rises a few points into place as it fades in.
+/// Timed from `since`, like `StreamIn`.
+public struct FlyIn: ViewModifier {
+    let since: Date?
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var done = false
+    static let duration = 0.45
+
+    public func body(content: Content) -> some View {
+        if let since, !still, !done, Date().timeIntervalSince(since) < Self.duration {
+            TimelineView(.animation) { ctx in
+                let p = min(max(ctx.date.timeIntervalSince(since) / Self.duration, 0), 1), e = 1 - pow(1 - p, 3)
+                content.opacity(e).offset(y: 6 * (1 - e)).scaleEffect(0.985 + 0.015 * e, anchor: .bottomLeading)
+            }
+            .task {
+                try? await Task.sleep(for: .seconds(Self.duration - Date().timeIntervalSince(since)))
+                done = true
+            }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    /// Streams in an agent's text that came in at `since` (see `StreamIn`); nil shows it at once.
+    public func streamIn(_ since: Date?, length: Int) -> some View { modifier(StreamIn(since: since, length: length)) }
+    /// Flies in an agent's message that came in at `since` (see `FlyIn`); nil shows it in place.
+    public func flyIn(_ since: Date?) -> some View { modifier(FlyIn(since: since)) }
+}
+
 extension AnyTransition {
     /// A new chat row: rises a little into place as it fades in.
     public static let rise = AnyTransition.asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .opacity)

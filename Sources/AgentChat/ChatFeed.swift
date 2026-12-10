@@ -42,7 +42,7 @@ import SwiftUI
                 let batch = lines.drain()
                 guard !batch.isEmpty else { return }
                 var log = self.log
-                batch.forEach { log.add($0) }
+                log.add(batch)
                 self.publish(log)
             }
         }
@@ -57,7 +57,7 @@ import SwiftUI
     /// Adds lines as they came.
     public func publish(_ lines: [String]) {
         var log = self.log
-        lines.forEach { log.add(Data($0.utf8)) }
+        log.add(lines.map { Data($0.utf8) })
         publish(log)
     }
 

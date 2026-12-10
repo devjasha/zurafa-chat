@@ -18,6 +18,8 @@ public struct ChatItem: Identifiable, Equatable {
     /// When the agent wrote it, and when its result came back.
     public var at: Date?
     public var end: Date?
+    /// When it came in while the chat was open; nil for history. The chat streams its text in from then.
+    public var arrived: Date?
     /// The file changes of an edit tool, shown as diffs.
     public var edits: [FileEdit] = []
     /// What the agent asks the user (Claude's AskUserQuestion), for a chat to answer.
@@ -215,6 +217,17 @@ public struct ChatLog {
     public mutating func add(_ line: Data) {
         if let v = Self.decode(line) { add(v) }
     }
+
+    /// Adds a batch of lines. What joins a log that already had items arrived live; a first batch is history.
+    public mutating func add(_ lines: [[String: JSONValue]]) {
+        let had = items.count
+        lines.forEach { add($0) }
+        guard had > 0 else { return }
+        let now = Date()
+        for i in items.indices where i >= had { items[i].arrived = now }
+    }
+
+    public mutating func add(_ lines: [Data]) { add(lines.compactMap(Self.decode)) }
 
     /// One `follow` line, decoded: done off the main thread, where a long chat's history costs the most.
     public static func decode(_ line: Data) -> [String: JSONValue]? {

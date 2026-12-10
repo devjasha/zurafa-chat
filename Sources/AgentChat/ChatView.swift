@@ -299,8 +299,9 @@ public struct TurnView: View, Equatable {
                     VStack(alignment: .leading, spacing: 0) {
                         let steps = turn.steps
                         ForEach(Array(steps.enumerated()), id: \.element.id) { i, step in
+                            // The agent's words fly in on their own (WorkRow); tool calls rise.
                             WorkStep(step: step, live: live).equatable()
-                                .transition(.rise)
+                                .transition(step.isTools ? .rise : .identity)
                                 .padding(.leading, 20).padding(.bottom, 12)
                                 .background(alignment: .topLeading) { Rail(tail: i == steps.count - 1).stroke(Theme.ink.opacity(0.16)) }
                         }
@@ -310,12 +311,13 @@ public struct TurnView: View, Equatable {
             if let answer = turn.answer {
                 // The answer sits in a bubble on the left, the user's on the right; the work between stays bare on its rail.
                 ChatMarkdown(text: answer.text, ink: Theme.ink, size: 12.5).equatable()
+                    .streamIn(answer.arrived, length: answer.text.count)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .background(Theme.ink.opacity(0.045), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.ink.opacity(0.08)))
-                    .transition(.rise)
+                    .flyIn(answer.arrived)
                 HStack(spacing: 8) {
                     Button {
                         NSPasteboard.general.clearContents()
@@ -592,8 +594,10 @@ private struct WorkRow: View, Equatable {
             }
         default:
             ChatMarkdown(text: item.text, ink: Theme.ink, size: 12.5).equatable()
+                .streamIn(item.arrived, length: item.text.count)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .flyIn(item.arrived)
         }
     }
 

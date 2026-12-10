@@ -19,6 +19,13 @@ final class ChatLogTests: XCTestCase {
         XCTAssertEqual(log.items[2].text, "**Fixed.**")
     }
 
+    func testHistoryLandsStillAndLaterLinesArriveLive() {
+        var log = ChatLog()
+        log.add([#"{"kind":"user","id":"u1","text":"hi"}"#, #"{"kind":"assistant","id":"a1","text":"old"}"#].map { Data($0.utf8) })
+        log.add([Data(#"{"kind":"assistant","id":"a2","text":"new"}"#.utf8)])
+        XCTAssertEqual(log.items.map { $0.arrived != nil }, [false, false, true])
+    }
+
     func testUsageKeepsTheLatestOfEach() {
         var log = ChatLog()
         log.add(Data(#"{"kind":"usage","context":50000,"window":200000,"limit":40,"limitMinutes":300}"#.utf8))

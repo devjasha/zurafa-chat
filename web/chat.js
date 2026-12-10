@@ -47,6 +47,19 @@ function markdown(text) {
   return out;
 }
 
+/** An agent's message that just came in streams in from the top, as the Mac's StreamIn: timed from its arrival, so a redraw carries on where it was. */
+function stream(md, item) {
+  const secs = Math.min(Math.max((item.text || '').length / 900, 0.6), 2.4), gone = (Date.now() - item.arrived) / 1000;
+  if (item.arrived && gone < secs) { md.classList.add('stream'); md.style.animationDuration = `${secs}s`; md.style.animationDelay = `${-gone}s`; }
+  return md;
+}
+/** The message holding it flies in, as the Mac's FlyIn. */
+function fly(box, item) {
+  const gone = (Date.now() - item.arrived) / 1000;
+  if (item.arrived && gone < 0.45) { box.classList.add('fly'); box.style.animationDelay = `${-gone}s`; }
+  return box;
+}
+
 /** Asks the app for an agent's models (Pi's depend on its logins), again after half a minute. */
 const modelsRead = {};
 function loadModels(agent) {
@@ -169,7 +182,10 @@ class Chat {
       const d = this.data, r = await this.host.read(d.from);
       if (this.closed) return;
       if (r.next < d.from) { d.items.length = 0; d.byId.clear(); }
+      const had = d.items.length;
       for (const l of r.lines) { try { M.chatLine(d, JSON.parse(l)); } catch { /* not a chat line */ } }
+      // What joins a chat already shown arrived live and streams in; the first read is history.
+      if (had) for (const i of d.items.slice(had)) i.arrived = Date.now();
       const changed = r.lines.length || this.failed || !this.drawn;
       this.failed = null;
       d.from = r.next;
@@ -240,7 +256,8 @@ class Chat {
     }
     if (t.answer) {
       const a = el('div', 'answer'), foot = el('div', 'meta'), at = time(t.answer.at);
-      a.append(markdown(t.answer.text || ''));
+      a.append(stream(markdown(t.answer.text || ''), t.answer));
+      fly(a, t.answer);
       add(foot, app.tool('copy', 'Copy the answer', () => app.copy(t.answer.text || ''), 11), at && el('span', '', new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })));
       box.append(a, foot);
     }
@@ -257,7 +274,7 @@ class Chat {
   counts(c) { return [el('span', 'plus', `+${c.added}`), el('span', 'minus', `−${c.removed}`)]; }
   step(items, live) {
     const box = el('div', 'step');
-    if (items[0].kind !== 'tool') { box.append(markdown(items[0].text || '')); return box; }
+    if (items[0].kind !== 'tool') { box.append(stream(markdown(items[0].text || ''), items[0])); return fly(box, items[0]); }
     const id = `s:${items[0].id}`, open = !!this.open.get(id), b = el('button', `calls${open ? ' open' : ''}`), bad = items.filter((i) => !i.ok).length, chv = app.icon('chev', 8, 2);
     chv.setAttribute('class', 'chv');
     add(b, el('span', '', M.summary(items)), bad && el('span', 'fail', `· ${bad} failed`), chv);
