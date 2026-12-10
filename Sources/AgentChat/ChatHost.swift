@@ -13,10 +13,14 @@ public struct ChatHost {
     let open: (String) -> Void
     /// Changes what a running Claude Code works with; false when it could not. Nil shows the settings only.
     let change: ((AgentSettings) async -> Bool)?
+    /// Puts the chat in the named Zur's crew, for a message that tags it (`chatZurs`).
+    let joinZur: ((String) -> Void)?
 
     public init(send: @escaping (String) -> Void, press: @escaping ([String]) -> Void, answerPermission: @escaping (Bool) -> Void,
-                showTerminal: @escaping () -> Void, open: @escaping (String) -> Void, change: ((AgentSettings) async -> Bool)? = nil) {
+                showTerminal: @escaping () -> Void, open: @escaping (String) -> Void, change: ((AgentSettings) async -> Bool)? = nil,
+                joinZur: ((String) -> Void)? = nil) {
         (self.send, self.press, self.answerPermission, self.showTerminal, self.open, self.change) = (send, press, answerPermission, showTerminal, open, change)
+        self.joinZur = joinZur
     }
 }
 

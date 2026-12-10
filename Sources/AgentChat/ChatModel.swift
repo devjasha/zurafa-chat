@@ -369,7 +369,7 @@ public struct Suggestion: Hashable, Identifiable {
 }
 
 /// Completes the word typed at the end of a draft: a slash command at its start ("/"), a Codex
-/// skill anywhere ("$"), or a file or folder of the project ("@").
+/// skill anywhere ("$"), or a Zur, file or folder of the project ("@").
 // shortcut: completes the draft's last word, not the word at the cursor; track the selection if people edit mid-text.
 public enum Completion {
     public static let limit = 40
@@ -385,10 +385,14 @@ public enum Completion {
         }
     }
 
-    public static func suggestions(_ draft: String, commands: [AgentCommand], files: [String]) -> [Suggestion] {
+    public static func suggestions(_ draft: String, commands: [AgentCommand], files: [String], zurs: [String] = []) -> [Suggestion] {
         guard let word = token(draft), let trigger = word.first else { return [] }
         let query = word.dropFirst().lowercased()
         if trigger == "@" {
+            // Zurs first: tagging one puts the chat in its crew.
+            let tags = zurs.filter { $0.hasPrefix(query) }.sorted().map {
+                Suggestion(insert: "@" + $0, title: $0, detail: "Zur · the chat joins its crew", icon: "person.crop.circle")
+            }
             let ranked = files.lazy.compactMap { path -> (Int, String)? in
                 let lower = path.lowercased()
                 let name = (lower.hasSuffix("/") ? String(lower.dropLast()) : lower).split(separator: "/").last.map(String.init) ?? lower
@@ -397,7 +401,7 @@ public enum Completion {
                 if lower.hasPrefix(query) { return (1, path) }
                 return lower.contains(query) ? (2, path) : nil
             }
-            return ranked.sorted { ($0.0, $0.1.count, $0.1) < ($1.0, $1.1.count, $1.1) }.prefix(limit).map {
+            return tags + ranked.sorted { ($0.0, $0.1.count, $0.1) < ($1.0, $1.1.count, $1.1) }.prefix(limit).map {
                 let dir = $0.1.hasSuffix("/")
                 return Suggestion(insert: "@" + $0.1, title: $0.1, detail: "", icon: dir ? "folder" : "doc")
             }
@@ -413,6 +417,19 @@ public enum Completion {
             Suggestion(insert: c.name, title: c.name, detail: c.description,
                        icon: c.kind == "skill" ? "sparkles" : c.kind == "builtin" ? "command" : "doc.text")
         }
+    }
+
+    /// The first `@NAME` in `text` that names one of `zurs`, and the text without it. A file or
+    /// folder of that name at the top of the chat's folder (`files`) keeps it a file mention.
+    public static func zurTag(_ text: String, zurs: [String], files: [String]) -> (zur: String, text: String)? {
+        let words = text.split(separator: " ", omittingEmptySubsequences: false)
+        guard let i = words.firstIndex(where: { w in
+            guard w.first == "@" else { return false }
+            let name = String(w.dropFirst())
+            return zurs.contains(name) && !files.contains(name) && !files.contains(name + "/")
+        }) else { return nil }
+        let rest = (words[..<i] + words[(i + 1)...]).joined(separator: " ")
+        return (String(words[i].dropFirst()), rest.replacingOccurrences(of: "  ", with: " ").trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     /// The draft with its last word replaced by the suggestion, ready for more text.

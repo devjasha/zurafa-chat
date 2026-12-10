@@ -20,3 +20,12 @@ test('turns fold their work and keep the answer', () => {
   assert.equal(M.turns(items, true)[0].answer, undefined);
   assert.deepEqual([M.duration(400), M.duration(60000), M.duration(116000)], ['1s', '1m', '1m 56s']);
 });
+
+test('a Zur tag is taken out of the message', () => {
+  assert.deepEqual(M.zurTag('@web fix the login', ['web', 'api']), { zur: 'web', text: 'fix the login' });
+  assert.deepEqual(M.zurTag('fix @api the login', ['web', 'api']), { zur: 'api', text: 'fix the login' });
+  assert.equal(M.zurTag('@api and @web', ['web', 'api']).zur, 'api');
+  assert.equal(M.zurTag('look at @web', ['web'], ['web/']), null);
+  assert.equal(M.zurTag('ask @bob', ['web']), null);
+  assert.equal(M.zurTag('mail me@web', ['web']), null);
+});

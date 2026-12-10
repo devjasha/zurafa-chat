@@ -76,17 +76,30 @@ function controls(agent, settings, change, pickAgent) {
   return box;
 }
 
-/** The message box: Return sends, Shift+Return starts a new line. `send` answers whether it went. */
-function composer(send) {
-  const form = el('form', 'composer'), text = el('textarea'), row = el('div', 'chips'), chips = el('div'), go = el('button', 'send');
+/** The message box: Return sends, Shift+Return starts a new line. `send` answers whether it went.
+ * `zurs()`: the Zurs it may tag; typing "@" lists them above the text, and a pick completes the word. */
+function composer(send, zurs = () => []) {
+  const form = el('form', 'composer'), text = el('textarea'), row = el('div', 'chips'), chips = el('div'), go = el('button', 'send'), tags = el('div', 'zurtags');
   text.placeholder = 'Ask, build, / for commands, @ for references…';
   text.setAttribute('aria-label', 'Message the agent');
   go.setAttribute('aria-label', 'Send'); go.title = 'Send (Enter; Shift+Enter for a new line)';
   go.append(app.icon('up', 14, 2));
   go.disabled = true;
   row.append(chips, el('span', 'grow'), go);
-  form.append(text, row);
-  const size = () => { go.disabled = !text.value.trim(); text.style.height = 'auto'; text.style.height = `${text.scrollHeight}px`; };
+  form.append(tags, text, row);
+  const suggest = () => {
+    const word = /(?:^|\s)@(\S*)$/.exec(text.value)?.[1];
+    const names = word === undefined ? [] : zurs().filter((z) => z.startsWith(word)).sort();
+    tags.replaceChildren(...names.map((z) => {
+      const b = el('button', 'zurtag', `@${z}`);
+      b.type = 'button';
+      b.title = 'Zur: the chat joins its crew';
+      b.onclick = () => { text.value = text.value.replace(/@\S*$/, `@${z} `); suggest(); text.focus(); };
+      return b;
+    }));
+    tags.hidden = !names.length;
+  };
+  const size = () => { go.disabled = !text.value.trim(); text.style.height = 'auto'; text.style.height = `${text.scrollHeight}px`; suggest(); };
   text.oninput = size;
   text.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } };
   form.onsubmit = async (e) => {
@@ -118,13 +131,21 @@ class Chat {
     Object.assign(this, { host, key, data: M.newChat(), open: new Map(), pages: 1, changed: {}, answered: new Set(), box: el('div', 'chat'), log: el('div', 'log'), ask: el('div'), under: el('div', 'under') });
     this.col = this.log.appendChild(el('div', 'col760'));
     this.input = composer(async (t) => {
+      // "@NAME" of a Zur puts this chat in its crew; the rest goes to the agent.
+      const tag = this.host.joinZur && M.zurTag(t, this.host.zurs?.() || []);
+      if (tag) {
+        const failed = await this.host.joinZur(tag.zur);
+        if (failed) { this.problem = failed; this.drawUnder(); return false; }
+        if (!tag.text) return true;
+        t = tag.text;
+      }
       const problem = await this.host.type(t);
       if (problem) { this.problem = problem; this.drawUnder(); return false; }
       this.problem = null;
       if (this.data.statusOnly) { this.data.items.push({ id: `sent-${Date.now()}`, kind: 'user', text: t, ok: true }); }
       this.draw(true);
       return true;
-    });
+    }, () => (this.host.joinZur && this.host.zurs?.()) || []);
     this.box.append(this.log, add(el('div', 'col760'), this.ask, this.input.form, this.under));
     this.box.lastChild.style.paddingBottom = '10px';
     this.read();

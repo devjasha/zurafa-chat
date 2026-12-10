@@ -9,6 +9,7 @@ public struct ChatView: View {
     let focused: Bool
     let host: ChatHost
     @ObservedObject var feed: ChatFeed
+    @Environment(\.chatZurs) private var zurs
     @State private var draft = ""
     /// What the chips changed, shown until the transcript catches up.
     @State private var changed = AgentSettings()
@@ -131,8 +132,16 @@ public struct ChatView: View {
     }
 
     private func send() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        // "@NAME" of a Zur puts this chat in its crew; the rest goes to the agent.
+        if let join = host.joinZur, let dir = agent.dir,
+           let tag = Completion.zurTag(text, zurs: zurs, files: CompletionCatalog.shared.files(in: dir)) {
+            join(tag.zur)
+            text = tag.text
+            draft = ""
+            guard !text.isEmpty else { return }
+        }
         host.send(text)
         feed.log.sent(text)
         draft = ""
@@ -237,6 +246,8 @@ struct ChatPhoto: View {
 extension EnvironmentValues {
     /// Set on a Zur's chat: its turns show this picture in place of the agent's glyph, also while it works.
     @Entry public var chatPhoto: NSImage?
+    /// The Zurs a chat may join, suggested under "@" and taken out of what is sent ("@NAME").
+    @Entry public var chatZurs: [String] = []
 }
 
 /// The agent's brand mark in its brand color.
@@ -837,6 +848,7 @@ public struct Composer<Chips: View>: View {
     let send: () -> Void
     let chips: Chips
     @ObservedObject private var catalog = CompletionCatalog.shared
+    @Environment(\.chatZurs) private var zurs
     @State private var selected = 0
     /// The word the suggestions were closed for (Esc), so they stay closed until it changes.
     @State private var closed: Substring?
@@ -851,7 +863,7 @@ public struct Composer<Chips: View>: View {
         guard let word = Completion.token(draft), word != closed, let dir else { return [] }
         let files = word.first == "@" ? catalog.files(in: dir) : []
         let commands = word.first == "@" || agent.isEmpty ? [] : catalog.commands(agent, in: dir)
-        return Completion.suggestions(draft, commands: commands, files: files)
+        return Completion.suggestions(draft, commands: commands, files: files, zurs: word.first == "@" ? zurs : [])
     }
 
     public var body: some View {

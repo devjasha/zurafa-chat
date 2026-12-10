@@ -67,6 +67,14 @@
     const s = Math.max(1, Math.round(ms / 1000));
     return s < 60 ? `${s}s` : s % 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s / 60}m`;
   }
-  root.ChatModel = { chatLine, newChat, turns, steps, summary, counts, duration };
+  /** The first `@NAME` in `text` naming one of `zurs`, and the text without it (as the Mac's Completion.zurTag).
+   * A file or folder of that name in `files` keeps it a file mention. */
+  function zurTag(text, zurs, files = []) {
+    const words = text.split(' ');
+    const i = words.findIndex((w) => w[0] === '@' && zurs.includes(w.slice(1)) && !files.includes(w.slice(1)) && !files.includes(`${w.slice(1)}/`));
+    if (i < 0) return null;
+    return { zur: words[i].slice(1), text: words.filter((_, j) => j !== i).join(' ').replace(/  /g, ' ').trim() };
+  }
+  root.ChatModel = { chatLine, newChat, turns, steps, summary, counts, duration, zurTag };
   if (typeof module !== 'undefined') module.exports = root.ChatModel;
 })(globalThis);
