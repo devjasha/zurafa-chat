@@ -77,8 +77,9 @@ function controls(agent, settings, change, pickAgent) {
 }
 
 /** The message box: Return sends, Shift+Return starts a new line. `send` answers whether it went.
- * `zurs()`: the Zurs it may tag; typing "@" lists them above the text, and a pick completes the word. */
-function composer(send, zurs = () => []) {
+ * `zurs()`: the Zurs it may tag; typing "@" lists them above the text, and a pick completes the word.
+ * `face(name)`: a Zur's pixel avatar, which perches on the box's top edge while the text tags it. */
+function composer(send, zurs = () => [], face = null) {
   const form = el('form', 'composer'), text = el('textarea'), row = el('div', 'chips'), chips = el('div'), go = el('button', 'send'), tags = el('div', 'zurtags');
   text.placeholder = 'Ask, build, / for commands, @ for references…';
   text.setAttribute('aria-label', 'Message the agent');
@@ -98,6 +99,15 @@ function composer(send, zurs = () => []) {
       return b;
     }));
     tags.hidden = !names.length;
+    perch(face && M.zurTag(text.value, zurs())?.zur);
+  };
+  // The tagged Zur slides in along the top edge and hops; another tag replays it, no tag hops it off.
+  let perched = null;
+  const perch = (name) => {
+    if ((perched?.dataset.zur || null) === (name || null)) return;
+    if (perched) { const gone = perched; gone.classList.add('off'); setTimeout(() => gone.remove(), 220); }
+    perched = name ? add(el('div', 'perch'), face(name)) : null;
+    if (perched) { perched.dataset.zur = name; perched.title = name; form.append(perched); }
   };
   const size = () => { go.disabled = !text.value.trim(); text.style.height = 'auto'; text.style.height = `${text.scrollHeight}px`; suggest(); };
   text.oninput = size;
@@ -145,7 +155,7 @@ class Chat {
       if (this.data.statusOnly) { this.data.items.push({ id: `sent-${Date.now()}`, kind: 'user', text: t, ok: true }); }
       this.draw(true);
       return true;
-    }, () => (this.host.joinZur && this.host.zurs?.()) || []);
+    }, () => (this.host.joinZur && this.host.zurs?.()) || [], this.host.zurFace);
     this.box.append(this.log, add(el('div', 'col760'), this.ask, this.input.form, this.under));
     this.box.lastChild.style.paddingBottom = '10px';
     this.read();

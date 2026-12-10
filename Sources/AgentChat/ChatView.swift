@@ -136,7 +136,7 @@ public struct ChatView: View {
         guard !text.isEmpty else { return }
         // "@NAME" of a Zur puts this chat in its crew; the rest goes to the agent.
         if let join = host.joinZur, let dir = agent.dir,
-           let tag = Completion.zurTag(text, zurs: zurs, files: CompletionCatalog.shared.files(in: dir)) {
+           let tag = Completion.zurTag(text, zurs: zurs.map(\.name), files: CompletionCatalog.shared.files(in: dir)) {
             join(tag.zur)
             text = tag.text
             draft = ""
@@ -247,7 +247,7 @@ extension EnvironmentValues {
     /// Set on a Zur's chat: its turns show this picture in place of the agent's glyph, also while it works.
     @Entry public var chatPhoto: NSImage?
     /// The Zurs a chat may join, suggested under "@" and taken out of what is sent ("@NAME").
-    @Entry public var chatZurs: [String] = []
+    @Entry public var chatZurs: [ChatZur] = []
 }
 
 /// The agent's brand mark in its brand color.
@@ -863,7 +863,13 @@ public struct Composer<Chips: View>: View {
         guard let word = Completion.token(draft), word != closed, let dir else { return [] }
         let files = word.first == "@" ? catalog.files(in: dir) : []
         let commands = word.first == "@" || agent.isEmpty ? [] : catalog.commands(agent, in: dir)
-        return Completion.suggestions(draft, commands: commands, files: files, zurs: word.first == "@" ? zurs : [])
+        return Completion.suggestions(draft, commands: commands, files: files, zurs: word.first == "@" ? zurs.map(\.name) : [])
+    }
+
+    /// The Zur the draft tags, which perches on the composer.
+    private var tagged: ChatZur? {
+        guard !zurs.isEmpty, let tag = Completion.zurTag(draft, zurs: zurs.map(\.name), files: dir.map { catalog.files(in: $0) } ?? []) else { return nil }
+        return zurs.first { $0.name == tag.zur }
     }
 
     public var body: some View {
@@ -906,6 +912,9 @@ public struct Composer<Chips: View>: View {
         .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 10)
         .background(Theme.ink.opacity(0.035), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.ink.opacity(focus.wrappedValue ? 0.2 : 0.1)))
+        .overlay(alignment: .topLeading) {
+            ZurPerch(zur: tagged).padding(.leading, 18).alignmentGuide(.top) { $0[.bottom] - 1 }
+        }
         // Floats above the composer, so the text never moves while the list comes and goes.
         .overlay(alignment: .top) {
             if !shown.isEmpty {
