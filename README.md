@@ -38,7 +38,8 @@ Call `ZurafaChat.setup` once with the app's `icon`, `glyph`, `spinner`, `tool`, 
 and put its `box` in the page. The host:
 
 - `meta()`: the pane now: `{ agent, program, agentName, state, path, permission, record: { msg } }`
-- `read(from)`: transcript lines from an index, as `{ lines, next }`
+- `read(from)`: transcript lines from an index, as `{ lines, next }`; `over: true` in it starts the chat over from `lines`
+- optionally `hasEarlier()` and `earlier()`: whether older lines are left, and reading them: every line read so far, oldest first, or null
 - `type(text)`: sends a message; resolves to a problem to show, or nothing
 - `press(keys)`, `answerPermission(ok)`, `showTerminal()`, `change({ model, effort, mode })`
 

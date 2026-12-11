@@ -76,6 +76,12 @@ import SwiftUI
         heights = [:]
     }
 
+    /// Whether older lines are left to read than `log` holds. A subclass that pages calls `objectWillChange.send()` when it changes.
+    open var hasEarlier: Bool { false }
+
+    /// Reads older lines: a subclass that pages replaces `log` with them in front.
+    open func earlier() async {}
+
     open func stop() {
         process?.terminate()
         process = nil

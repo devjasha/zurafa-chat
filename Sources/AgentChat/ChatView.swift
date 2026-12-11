@@ -22,6 +22,8 @@ public struct ChatView: View {
     /// How many of the newest turns are laid out; a tab switch builds a new chat, so a long one stays cheap to open.
     @State private var shown = ChatView.page
     static let page = 30
+    /// The feed is reading older lines; the button waits for it.
+    @State private var paging = false
 
     public init(agent: ChatAgent, focused: Bool, host: ChatHost, feed: ChatFeed) {
         (self.agent, self.focused, self.host, self.feed) = (agent, focused, host, feed)
@@ -44,7 +46,7 @@ public struct ChatView: View {
             ChatList(turns: Array(turns.enumerated()).suffix(shown).map { i, turn in
                          TurnView(turn: turn, agent: m, live: live && i == turns.count - 1, last: i == turns.count - 1)
                      },
-                     earlier: turns.count > shown ? { shown += ChatView.page } : nil,
+                     earlier: turns.count > shown || feed.hasEarlier ? { earlier(of: turns.count) } : nil,
                      feed: feed, open: host.open, pinned: $pinned)
                 .overlay {
                     if turns.isEmpty, !live, feed.problem == nil, feed.log.statusOnly {
@@ -82,6 +84,21 @@ public struct ChatView: View {
             if focused { composing = true }
         }
         .onChange(of: focused) { if focused { composing = true } }
+    }
+
+    /// Shows a page more of older turns, once those loaded run out after the feed read older lines.
+    private func earlier(of count: Int) {
+        guard !paging else { return }
+        paging = true
+        Task {
+            shown = await ChatView.earlier(shown: shown, of: count, feed: feed)
+            paging = false
+        }
+    }
+
+    static func earlier(shown: Int, of count: Int, feed: ChatFeed) async -> Int {
+        if count <= shown { await feed.earlier() }
+        return shown + page
     }
 
     /// A reading column, as in Monocode: a wide pane centers the chat instead of stretching lines.

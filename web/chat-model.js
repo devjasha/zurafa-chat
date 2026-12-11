@@ -20,6 +20,17 @@
     return chat;
   }
   const newChat = () => ({ items: [], byId: new Map(), from: 0, statusOnly: false, settings: {}, usage: {} });
+  /** Adds a host's read reply `{ lines, next, over }`; `over` (or, from hosts that don't page, a `next` before what
+   * was read) starts the chat over. Returns the items that came after what the chat had: none on a start over. */
+  function read(chat, r) {
+    if (r.over || r.next < chat.from) { chat.items.length = 0; chat.byId.clear(); }
+    const had = chat.items.length;
+    for (const l of r.lines) { try { chatLine(chat, JSON.parse(l)); } catch { /* not a chat line */ } }
+    chat.from = r.next;
+    return had ? chat.items.slice(had) : [];
+  }
+  /** The chat again from every line read (older pages first), still reading on where it was. */
+  const rebuild = (chat, lines) => { const d = newChat(); read(d, { lines, next: chat.from }); return d; };
 
   function turns(items, live) {
     const out = [];
@@ -75,6 +86,6 @@
     if (i < 0) return null;
     return { zur: words[i].slice(1), text: words.filter((_, j) => j !== i).join(' ').replace(/  /g, ' ').trim() };
   }
-  root.ChatModel = { chatLine, newChat, turns, steps, summary, counts, duration, zurTag };
+  root.ChatModel = { chatLine, newChat, read, rebuild, turns, steps, summary, counts, duration, zurTag };
   if (typeof module !== 'undefined') module.exports = root.ChatModel;
 })(globalThis);

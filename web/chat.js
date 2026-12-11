@@ -179,20 +179,34 @@ class Chat {
   close() { this.closed = true; clearTimeout(this.poll); clearInterval(this.clock); this.box.remove(); }
   async read() {
     try {
-      const d = this.data, r = await this.host.read(d.from);
+      const r = await this.host.read(this.data.from);
       if (this.closed) return;
-      if (r.next < d.from) { d.items.length = 0; d.byId.clear(); }
-      const had = d.items.length;
-      for (const l of r.lines) { try { M.chatLine(d, JSON.parse(l)); } catch { /* not a chat line */ } }
-      // What joins a chat already shown arrived live and streams in; the first read is history.
-      if (had) for (const i of d.items.slice(had)) i.arrived = Date.now();
+      // What joins a chat already shown arrived live and streams in; the first read, or one starting over, is history.
+      for (const i of M.read(this.data, r)) i.arrived = Date.now();
       const changed = r.lines.length || this.failed || !this.drawn;
       this.failed = null;
-      d.from = r.next;
       if (changed) this.draw();
     } catch (e) { if (this.closed) return; if (this.failed !== e.message) { this.failed = e.message; this.draw(); } }
     // shortcut: polls each second while the chat shows, as the Mac does for remote panes; have the daemon push lines if this lags.
     this.poll = setTimeout(() => this.read(), 1000);
+  }
+  /** Reads the host's older lines into the chat and shows a page more. */
+  async earlier() {
+    if (this.paging) return;
+    this.paging = true;
+    try {
+      const all = await this.host.earlier?.();
+      if (this.closed) return;
+      if (all) this.data = M.rebuild(this.data, all);
+      this.page();
+    } catch { /* the button stays, to try again */ } finally { this.paging = false; }
+  }
+  /** A page more of older turns, above what the reader looks at, which stays put. */
+  page() {
+    const log = this.log, height = log.scrollHeight, at = log.scrollTop;
+    this.pages++;
+    this.draw();
+    log.scrollTop = at + log.scrollHeight - height;
   }
   /** Redraws when the pane's own state changed. */
   update() {
@@ -204,8 +218,8 @@ class Chat {
     const log = this.log, end = down || !this.drawn || log.scrollHeight - log.scrollTop - log.clientHeight < 40, at = log.scrollTop;
     this.drawn = true;
     const turns = M.turns(this.data.items, this.live), from = Math.max(0, turns.length - 30 * this.pages);
-    const more = from > 0 && el('button', 'btn', 'Show earlier messages');
-    if (more) more.onclick = () => { this.pages++; this.draw(); };
+    const more = (from > 0 || this.host.hasEarlier?.()) && el('button', 'btn', 'Show earlier messages');
+    if (more) more.onclick = () => (from > 0 ? this.page() : this.earlier());
     this.col.replaceChildren();
     add(this.col, more, ...turns.slice(from).map((t, i) => this.turn(t, from + i === turns.length - 1)));
     if (!turns.length) this.col.append(this.empty());

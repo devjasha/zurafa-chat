@@ -29,3 +29,24 @@ test('a Zur tag is taken out of the message', () => {
   assert.equal(M.zurTag('ask @bob', ['web']), null);
   assert.equal(M.zurTag('mail me@web', ['web']), null);
 });
+
+test('a read reply adds lines, and one starting over replaces them', () => {
+  const line = (id, kind = 'user') => JSON.stringify({ kind, id, text: id });
+  const c = M.newChat();
+  assert.deepEqual(M.read(c, { lines: [line('3'), line('4', 'assistant')], next: 60 }), []);
+  assert.deepEqual(M.read(c, { lines: [line('5'), 'not json'], next: 62 }).map((i) => i.id), ['5']);
+  // The host's tail ran out under it: the whole chat read so far comes again.
+  assert.deepEqual(M.read(c, { lines: [line('1'), line('3'), line('5')], next: 63, over: true }), []);
+  assert.deepEqual([c.items.map((i) => i.id), c.from], [['1', '3', '5'], 63]);
+  // A host that doesn't page starts over with a `next` before what was read.
+  M.read(c, { lines: [line('9')], next: 1 });
+  assert.deepEqual(c.items.map((i) => i.id), ['9']);
+});
+
+test('older lines rebuild the chat, which reads on where it was', () => {
+  const line = (id) => JSON.stringify({ kind: 'user', id, text: id });
+  const c = M.newChat();
+  M.read(c, { lines: [line('3')], next: 60 });
+  const d = M.rebuild(c, [line('1'), line('2'), line('3')]);
+  assert.deepEqual([d.items.map((i) => i.id), d.from, M.turns(d.items, false).length], [['1', '2', '3'], 60, 3]);
+});
