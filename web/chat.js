@@ -248,7 +248,7 @@ class Chat {
   toggle(id, fallback) { this.open.set(id, !(this.open.get(id) ?? fallback)); this.draw(); }
   turn(t, last) {
     const m = this.meta, live = last && this.live, box = el('div', 'turn');
-    if (t.user) box.append(el('div', 'bubble', t.user.text || ''));
+    if (t.notes) box.append(...t.notes.map((n, i) => this.user(n, `n:${t.id}:${i}`)));
     const time = (x) => (x ? Date.parse(x) : NaN), start = time(t.user?.at || t.work[0]?.at);
     if (live || t.work.length) {
       const shown = this.open.get(t.id) ?? live, f = el('button', `fold${shown && t.work.length ? ' open' : ''}`), mk = el('span', 'mk');
@@ -284,6 +284,19 @@ class Chat {
       box.append(list);
     }
     return box;
+  }
+  /** A part of the user message: the user's bubble, a quiet row for a note another agent sent (two lines; a click shows it all),
+   * or a divider that opens on a compaction's summary. `host.faces()`, with `host.zurs()`: the Zurs whose faces their notes show. */
+  user(n, id) {
+    if (n.kind === 'user') { const b = el('div', 'bubble'); for (const p of n.images) { const c = el('span', 'shot', 'Screenshot'); c.title = p; b.append(c); } if (n.text) b.append(el('div', '', n.text)); return b; }
+    const open = !!this.open.get(id), b = el('button', `${n.kind === 'note' ? 'note' : 'divider'}${open ? ' open' : ''}`);
+    b.setAttribute('aria-expanded', open);
+    b.onclick = () => this.toggle(id, false);
+    if (n.kind === 'summary') { b.append(el('span', '', 'Earlier conversation summarized')); return open ? add(el('div', 'summed'), b, markdown(n.text)) : b; }
+    const zur = this.host.zurFace && [...(this.host.faces?.() || []), ...(this.host.zurs?.() || [])].includes(n.from);
+    add(b, add(el('span', 'who'), zur ? this.host.zurFace(n.from) : el('i')), add(el('span', 't'), el('b', '', `from ${n.from}`), ` · ${n.text}`));
+    b.title = open ? 'Show less' : 'Show the whole note';
+    return b;
   }
   counts(c) { return [el('span', 'plus', `+${c.added}`), el('span', 'minus', `−${c.removed}`)]; }
   step(items, live) {

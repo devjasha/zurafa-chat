@@ -50,3 +50,32 @@ test('older lines rebuild the chat, which reads on where it was', () => {
   const d = M.rebuild(c, [line('1'), line('2'), line('3')]);
   assert.deepEqual([d.items.map((i) => i.id), d.from, M.turns(d.items, false).length], [['1', '2', '3'], 60, 3]);
 });
+
+test('user notes', () => {
+  const pasted = (inner) => `\n\n<pasted_content id="5d38">\n${inner}\n</pasted_content id="5d38">`;
+  const zurafa = (from, body) => `<zurafa from="${from}">${body}</zurafa>`;
+  const note = (from, text) => ({ kind: 'note', from, text }), user = (text, images = []) => ({ kind: 'user', text, images });
+  assert.deepEqual(M.userNotes(pasted(zurafa('captain giratina', 'Reviewed it.\nTwo steps were out of order.'))), [note('giratina', 'Reviewed it.\nTwo steps were out of order.')]);
+  assert.deepEqual(M.userNotes(pasted(zurafa('t30 zur: ampharos', 'finished its turn'))), [note('ampharos', 'finished its turn')]);
+  assert.deepEqual(M.userNotes(pasted(zurafa('t45 fix-paste', '48 tests pass'))), [note('fix-paste', '48 tests pass')]);
+  // A note with no paste wrapper.
+  assert.deepEqual(M.userNotes(`${zurafa('captain reshiram', 'Done.')}\n`), [note('reshiram', 'Done.')]);
+  // Several notes: back to back, in one paste, and between typed words.
+  const two = [note('fix-paste', 'tests pass'), note('giratina', 'ship it')];
+  assert.deepEqual(M.userNotes(pasted(zurafa('t45 fix-paste', 'tests pass')) + pasted(zurafa('captain giratina', 'ship it'))), two);
+  assert.deepEqual(M.userNotes(pasted(zurafa('t45 fix-paste', 'tests pass') + zurafa('captain giratina', 'ship it'))), two);
+  assert.deepEqual(M.userNotes(`look at this\n${pasted(zurafa('t45 fix-paste', 'tests pass'))}\nand this`), [user('look at this'), note('fix-paste', 'tests pass'), user('and this')]);
+  // A plain message, a pasted one, one with a tag that is no whole element, and an empty one.
+  assert.deepEqual(M.userNotes('  fix the <b>login</b>\n'), [user('fix the <b>login</b>')]);
+  assert.deepEqual(M.userNotes(pasted('long paste')), [user('long paste')]);
+  assert.deepEqual(M.userNotes('why does `<zurafa from="x">` show?'), [user('why does `<zurafa from="x">` show?')]);
+  assert.deepEqual(M.userNotes(' \n'), []);
+  // A screenshot pasted into the composer.
+  const path = '/var/folders/tk/31t/T/zurafa-paste-74149891-44FD.png';
+  assert.deepEqual(M.userNotes(`@${path}\nThe dashboard doesn't look good.`), [user("The dashboard doesn't look good.", [path])]);
+  assert.deepEqual(M.userNotes('see @/tmp/zurafa-paste-1.txt'), [user('see @/tmp/zurafa-paste-1.txt')]);
+  // A compaction's summary, whole.
+  const text = 'This session is being continued from a previous conversation that ran out of context. Summary: <zurafa from="x">a</zurafa>';
+  assert.deepEqual(M.userNotes(`\n${text}`), [{ kind: 'summary', text }]);
+  assert.deepEqual(M.turns([{ kind: 'user', id: '1', text: zurafa('t45 fix-paste', 'hi') }], false)[0].notes.map((n) => n.kind), ['note']);
+});

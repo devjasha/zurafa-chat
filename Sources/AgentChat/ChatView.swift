@@ -265,6 +265,8 @@ extension EnvironmentValues {
     @Entry public var chatPhoto: NSImage?
     /// The Zurs a chat may join, suggested under "@" and taken out of what is sent ("@NAME").
     @Entry public var chatZurs: [ChatZur] = []
+    /// The Zurs whose faces their notes in the chat show, besides `chatZurs`; a note from anyone else shows a dot.
+    @Entry public var chatFaces: [ChatZur] = []
 }
 
 /// The agent's brand mark in its brand color.
@@ -304,9 +306,14 @@ public struct TurnView: View, Equatable {
         // The work shows while the agent is on it, and folds away once it answers.
         let shown = open ?? live
         VStack(alignment: .leading, spacing: 8) {
-            if let user = turn.user {
-                UserBubble(text: user.text)
-                    .transition(.asymmetric(insertion: .scale(scale: 0.9, anchor: .bottomTrailing).combined(with: .opacity), removal: .opacity))
+            ForEach(Array(turn.notes.enumerated()), id: \.offset) { _, note in
+                switch note.kind {
+                case .note: NoteRow(note: note)
+                case .summary: SummaryLine(text: note.text)
+                case .user:
+                    UserBubble(text: note.text, images: note.images)
+                        .transition(.asymmetric(insertion: .scale(scale: 0.9, anchor: .bottomTrailing).combined(with: .opacity), removal: .opacity))
+                }
             }
             // With an avatar (Hermes) or a picture (a Zur) every answer shows it, work or not.
             if live || !turn.work.isEmpty || ((avatar != nil || photo != nil) && turn.answer != nil) {
@@ -515,14 +522,82 @@ private struct Rail: Shape {
 
 private struct UserBubble: View {
     let text: String
+    var images: [String] = []
     var body: some View {
         HStack {
             Spacer(minLength: 56)
-            Text(text).font(.system(size: 12)).textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(images, id: \.self) { ScreenshotChip(path: $0) }
+                if !text.isEmpty { Text(text).font(.system(size: 12)).textSelection(.enabled) }
+            }
                 .padding(.horizontal, 12).padding(.vertical, 7)
                 // One line reads as a pill, more as a rounded card.
                 .background(Theme.ink.opacity(0.1), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .frame(maxWidth: 576, alignment: .trailing)
+        }
+    }
+}
+
+/// A screenshot pasted into the message, which the agent got as a path.
+private struct ScreenshotChip: View {
+    let path: String
+    var body: some View {
+        Label("Screenshot", systemImage: "photo").font(.system(size: 11)).foregroundStyle(Theme.inkSoft)
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(Theme.ink.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .help(path)
+    }
+}
+
+/// A note another Zur or a crew agent sent, which Zurafa typed in as a user message: a quiet row, not
+/// the user's bubble. Two lines of it; a click shows it all.
+private struct NoteRow: View {
+    let note: UserNote
+    @State private var open = false
+    @Environment(\.chatZurs) private var zurs
+    @Environment(\.chatFaces) private var faces
+
+    var body: some View {
+        Button { withAnimation(.snappy) { open.toggle() } } label: {
+            HStack(alignment: .top, spacing: 8) {
+                Group {
+                    if let zur = (faces + zurs).first(where: { $0.name == note.from }) { PixelAvatarView(avatar: zur.avatar, color: zur.color) }
+                    else { Circle().fill(Theme.inkSoft.opacity(0.6)).frame(width: 6, height: 6) }
+                }
+                .frame(width: 20, height: 20)
+                Text("\(Text("from \(note.from)").fontWeight(.semibold).foregroundStyle(Theme.ink)) · \(note.text)")
+                    .lineLimit(open ? nil : 2).multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 2)
+            }
+            .font(.system(size: 12)).foregroundStyle(Theme.inkSoft)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(open ? "Show less" : "Show the whole note")
+    }
+}
+
+/// The summary a compacted conversation starts with: a divider that opens on it.
+private struct SummaryLine: View {
+    let text: String
+    @State private var open = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { withAnimation(.snappy) { open.toggle() } } label: {
+                HStack(spacing: 8) {
+                    Rectangle().fill(Theme.ink.opacity(0.12)).frame(height: 1)
+                    Text("Earlier conversation summarized").fixedSize()
+                    Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 8, weight: .semibold))
+                    Rectangle().fill(Theme.ink.opacity(0.12)).frame(height: 1)
+                }
+                .font(.system(size: 11)).foregroundStyle(Theme.ink.opacity(0.45))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if open { ChatMarkdown(text: text, ink: Theme.inkSoft, size: 11.5).textSelection(.enabled) }
         }
     }
 }

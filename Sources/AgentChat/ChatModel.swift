@@ -118,6 +118,8 @@ public struct ChatTurn: Identifiable, Equatable {
     public var work: [ChatItem] = []
     public var answer: ChatItem?
     public var start: Date? { user?.at ?? work.first?.at }
+    /// The user message as it reads, in order: notes from other agents, a compaction's summary, what the user typed.
+    public var notes: [UserNote] { user.map { userNotes($0.text) } ?? [] }
 
     /// A file the turn's work changed, with the lines its edits added and removed in all.
     public struct FileChange: Equatable {
@@ -149,6 +151,48 @@ public struct ChatTurn: Identifiable, Equatable {
         return out
     }
     public var end: Date? { (work + [answer].compactMap { $0 }).compactMap { $0.end ?? $0.at }.max() }
+}
+
+/// A part of a user message. Zurafa types notes from other Zurs and crew into an agent as user messages,
+/// several at a time and between the user's own words, and Claude Code starts a compacted conversation
+/// with a summary as one.
+public struct UserNote: Equatable {
+    public enum Kind: String { case note, summary, user }
+    public var kind: Kind
+    /// Who sent a note: a Zur's name or a crew pane's label. Empty for the other kinds.
+    public var from = ""
+    public var text: String
+    /// The pasted screenshots of a user part (`@/…/zurafa-paste-*.png` lines), as paths.
+    public var images: [String] = []
+}
+
+/// A user message's parts in order, as the web's `ChatModel.userNotes`: each `<zurafa from="X">TEXT</zurafa>` is a
+/// note, the text around them the user's (without `<pasted_content …>` wrappers and screenshot lines); a
+/// compaction's summary is one part. An empty message has none.
+public func userNotes(_ text: String) -> [UserNote] {
+    let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if t.hasPrefix("This session is being continued from a previous conversation") { return [UserNote(kind: .summary, text: t)] }
+    let bare = t.replacing(#/<\/?pasted_content[^>]*>/#, with: "")
+    var out: [UserNote] = [], at = bare.startIndex
+    for m in bare.matches(of: #/<zurafa from="([^"]*)">([\s\S]*?)<\/zurafa>/#) {
+        out += typed(bare[at..<m.range.lowerBound])
+        // "captain NAME" is a Zur, "t30 zur: NAME" a Zur's pane, "t45 LABEL" a crew pane.
+        let from = String(m.1).replacing(#/^captain /#, with: "").replacing(#/^t\d+ (?:zur: )?/#, with: "")
+        out.append(UserNote(kind: .note, from: from, text: String(m.2).trimmingCharacters(in: .whitespacesAndNewlines)))
+        at = m.range.upperBound
+    }
+    return out + typed(bare[at...])
+}
+
+/// What the user typed, its screenshot lines taken out; nothing when that leaves nothing.
+private func typed(_ s: Substring) -> [UserNote] {
+    var images: [String] = []
+    let text = s.split(separator: "\n", omittingEmptySubsequences: false).filter { line in
+        guard let m = line.trimmingCharacters(in: .whitespaces).wholeMatch(of: #/@(.+[\\\/]zurafa-paste-[^\\\/]*\.(?:png|jpe?g))/#) else { return true }
+        images.append(String(m.1))
+        return false
+    }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    return text.isEmpty && images.isEmpty ? [] : [UserNote(kind: .user, text: text, images: images)]
 }
 
 /// A message the agent wrote while working, or the run of tool calls between two messages.

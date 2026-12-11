@@ -35,11 +35,33 @@
   function turns(items, live) {
     const out = [];
     for (const i of items) {
-      if (i.kind === 'user') { out.push({ id: i.id, user: i, work: [] }); continue; }
+      if (i.kind === 'user') { out.push({ id: i.id, user: i, notes: userNotes(i.text), work: [] }); continue; }
       if (!out.length) out.push({ id: 'start', work: [] });
       out[out.length - 1].work.push(i);
     }
     out.forEach((t, n) => { if (!(live && n === out.length - 1) && t.work.at(-1)?.kind === 'assistant') t.answer = t.work.pop(); });
+    return out;
+  }
+  /** A user message's parts in order, as the Swift package's userNotes: `{ kind: 'note', from, text }` for each note Zurafa
+   * typed in from another agent (`<zurafa from="X">TEXT</zurafa>`), `{ kind: 'user', text, images }` for the text around them
+   * (without `<pasted_content>` wrappers and screenshot lines), or one `{ kind: 'summary', text }` for a compaction's summary. */
+  function userNotes(text) {
+    const t = (text || '').trim();
+    if (t.startsWith('This session is being continued from a previous conversation')) return [{ kind: 'summary', text: t }];
+    const bare = t.replace(/<\/?pasted_content[^>]*>/g, ''), out = [];
+    const typed = (s) => {
+      const images = [];
+      const rest = s.split('\n').filter((l) => { const p = /^@(.+[\\/]zurafa-paste-[^\\/]*\.(?:png|jpe?g))$/.exec(l.trim()); if (p) images.push(p[1]); return !p; }).join('\n').trim();
+      if (rest || images.length) out.push({ kind: 'user', text: rest, images });
+    };
+    let at = 0;
+    for (const m of bare.matchAll(/<zurafa from="([^"]*)">([\s\S]*?)<\/zurafa>/g)) {
+      typed(bare.slice(at, m.index));
+      // "captain NAME" is a Zur, "t30 zur: NAME" a Zur's pane, "t45 LABEL" a crew pane.
+      out.push({ kind: 'note', from: m[1].replace(/^captain /, '').replace(/^t\d+ (?:zur: )?/, ''), text: m[2].trim() });
+      at = m.index + m[0].length;
+    }
+    typed(bare.slice(at));
     return out;
   }
   /** What the agent says, and the calls it makes in between as one group each. */
@@ -86,6 +108,6 @@
     if (i < 0) return null;
     return { zur: words[i].slice(1), text: words.filter((_, j) => j !== i).join(' ').replace(/  /g, ' ').trim() };
   }
-  root.ChatModel = { chatLine, newChat, read, rebuild, turns, steps, summary, counts, duration, zurTag };
+  root.ChatModel = { chatLine, newChat, read, rebuild, turns, userNotes, steps, summary, counts, duration, zurTag };
   if (typeof module !== 'undefined') module.exports = root.ChatModel;
 })(globalThis);
