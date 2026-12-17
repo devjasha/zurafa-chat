@@ -18,12 +18,16 @@ public struct ChatHost {
     let change: ((AgentSettings) async -> Bool)?
     /// Puts the chat in the named Zur's crew, for a message that tags it (`chatZurs`).
     let joinZur: ((String) -> Void)?
+    /// Copies an attached file to the machine the agent runs on and gives its path there (a remote workspace's host).
+    /// Nil: the agent reads files where they are.
+    let upload: ((URL) async throws -> String)?
 
     public init(send: @escaping (String) -> Void, press: @escaping ([String]) -> Void, answerPermission: @escaping (Bool) -> Void,
                 showTerminal: @escaping () -> Void, open: @escaping (String) -> Void, change: ((AgentSettings) async -> Bool)? = nil,
-                joinZur: ((String) -> Void)? = nil, answerOption: ((_ key: String, _ prompt: String) -> Void)? = nil) {
+                joinZur: ((String) -> Void)? = nil, answerOption: ((_ key: String, _ prompt: String) -> Void)? = nil,
+                upload: ((URL) async throws -> String)? = nil) {
         (self.send, self.press, self.answerPermission, self.showTerminal, self.open, self.change) = (send, press, answerPermission, showTerminal, open, change)
-        (self.joinZur, self.answerOption) = (joinZur, answerOption)
+        (self.joinZur, self.answerOption, self.upload) = (joinZur, answerOption, upload)
     }
 }
 

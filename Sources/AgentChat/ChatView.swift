@@ -195,7 +195,7 @@ public struct ChatView: View {
     private func composer(_ m: ChatAgent) -> some View {
         var settings = feed.log.settings
         settings.merge(changed)
-        return Composer(draft: $draft, focus: $composing, agent: m.id, dir: m.dir ?? NSHomeDirectory(), send: send) {
+        return Composer(draft: $draft, focus: $composing, agent: m.id, dir: m.dir ?? NSHomeDirectory(), upload: host.upload, send: send) {
             // Only Claude Code takes these while it runs; the others show what they started with.
             AgentControls(agent: m.id, settings: settings, change: m.id == "claude" && host.change != nil ? apply : nil, attach: attach)
         }
@@ -214,7 +214,20 @@ public struct ChatView: View {
     }
 
     private func attach(_ urls: [URL]) {
-        draft += (draft.isEmpty || draft.hasSuffix(" ") ? "" : " ") + urls.map { "@" + $0.path }.joined(separator: " ") + " "
+        guard let upload = host.upload else { return mention(urls.map(\.path)) }
+        // A remote agent can't read this Mac's files: each is copied to its host first.
+        Task {
+            var paths: [String] = []
+            for url in urls {
+                do { paths.append(try await upload(url)) } catch { problem = error.localizedDescription }
+            }
+            mention(paths)
+        }
+    }
+
+    private func mention(_ paths: [String]) {
+        guard !paths.isEmpty else { return }
+        draft += (draft.isEmpty || draft.hasSuffix(" ") ? "" : " ") + paths.map { "@" + $0 }.joined(separator: " ") + " "
     }
 
     private func send() {
@@ -994,9 +1007,10 @@ private struct TableCard: View {
 /// The chat's input, as in Monocode: the text on top, the agent's chips and the send button under it.
 public struct Composer<Chips: View>: View {
     public init(draft: Binding<String>, placeholder: String = "Ask, build, / for commands, @ for references…", focus: FocusState<Bool>.Binding, agent: String = "",
-                dir: String? = nil, attached: Binding<[URL]>? = nil, send: @escaping () -> Void, @ViewBuilder chips: () -> Chips) {
+                dir: String? = nil, attached: Binding<[URL]>? = nil, upload: ((URL) async throws -> String)? = nil, send: @escaping () -> Void, @ViewBuilder chips: () -> Chips) {
         _draft = draft
         (self.placeholder, self.focus, self.agent, self.dir, self.attached, self.send, self.chips) = (placeholder, focus, agent, dir, attached, send, chips())
+        self.upload = upload
     }
 
     @Binding var draft: String
@@ -1007,6 +1021,10 @@ public struct Composer<Chips: View>: View {
     let dir: String?
     /// Set when the sender takes the images itself, as files rather than @-mentions (Hermes).
     let attached: Binding<[URL]>?
+    /// Copies the images to where the agent runs before they're sent (`ChatHost.upload`).
+    let upload: ((URL) async throws -> String)?
+    @State private var uploading = false
+    @State private var uploadProblem: String?
     let send: () -> Void
     let chips: Chips
     @ObservedObject private var catalog = CompletionCatalog.shared
@@ -1035,10 +1053,11 @@ public struct Composer<Chips: View>: View {
     }
 
     public var body: some View {
-        let ready = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.wrappedValue.isEmpty
+        let ready = !uploading && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.wrappedValue.isEmpty)
         let shown = suggestions
         VStack(alignment: .leading, spacing: 12) {
-            if !images.wrappedValue.isEmpty { ImageStrip(images: images) }
+            if !images.wrappedValue.isEmpty { ImageStrip(images: images).opacity(uploading ? 0.5 : 1) }
+            if let uploadProblem { Text(uploadProblem).font(.system(size: 12)).foregroundStyle(.red) }
             TextField(placeholder, text: $draft, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
@@ -1117,10 +1136,28 @@ public struct Composer<Chips: View>: View {
     private func submit() {
         if !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.wrappedValue.isEmpty { sent += 1 }
         if attached == nil, !ownImages.isEmpty {
+            if let upload { return uploadThenSend(upload) }
             draft = (ownImages.map { "@" + $0.path } + [draft]).joined(separator: " ")
             ownImages = []
         }
         send()
+    }
+
+    /// A remote agent's images go to its host first; one that fails keeps them all here, unsent.
+    private func uploadThenSend(_ upload: @escaping (URL) async throws -> String) {
+        guard !uploading else { return }
+        let files = ownImages
+        (uploading, uploadProblem) = (true, nil)
+        Task {
+            defer { uploading = false }
+            var paths: [String] = []
+            for file in files {
+                do { paths.append(try await upload(file)) } catch { return uploadProblem = error.localizedDescription }
+            }
+            draft = (paths.map { "@" + $0 } + [draft]).joined(separator: " ")
+            ownImages.removeAll { files.contains($0) }
+            send()
+        }
     }
 
     private func move(_ by: Int, in shown: [Suggestion]) -> KeyPress.Result {
