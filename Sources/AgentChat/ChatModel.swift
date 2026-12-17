@@ -166,6 +166,12 @@ public struct UserNote: Equatable {
     public var images: [String] = []
 }
 
+/// A note's sender as it reads: "giratina@studio" is the Zur giratina on the host studio.
+public func noteSender(_ from: String) -> (name: String, host: String?) {
+    guard let at = from.lastIndex(of: "@"), at != from.startIndex else { return (from, nil) }
+    return (String(from[..<at]), String(from[from.index(after: at)...]))
+}
+
 /// A user message's parts in order, as the web's `ChatModel.userNotes`: each `<zurafa from="X">TEXT</zurafa>` is a
 /// note, the text around them the user's (without `<pasted_content …>` wrappers and screenshot lines); a
 /// compaction's summary is one part. An empty message has none.

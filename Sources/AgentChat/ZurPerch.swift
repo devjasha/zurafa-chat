@@ -5,7 +5,18 @@ public struct ChatZur: Hashable, Identifiable {
     public let name: String
     public let avatar: String
     public let color: String
+    /// The machine it runs on, as a note from it names it ("captain NAME@HOST"); nil on this one.
+    public var host: String?
+    #if os(macOS)
+    /// Its picture, which its notes in a chat show with the pixel avatar as a badge.
+    public var photo: NSImage?
+    #endif
     public var id: String { name }
+    /// The Zur a note's sender names: "NAME@HOST" the one on that host, else any of that name, this machine's first.
+    public static func sender(_ from: String, in zurs: [ChatZur]) -> ChatZur? {
+        let s = noteSender(from)
+        return zurs.first { $0.name == s.name && $0.host == s.host } ?? zurs.first { $0.name == s.name }
+    }
     public init(name: String, avatar: String, color: String) { (self.name, self.avatar, self.color) = (name, avatar, color) }
 }
 

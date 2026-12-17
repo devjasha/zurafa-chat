@@ -264,7 +264,7 @@ class Chat {
   toggle(id, fallback) { this.open.set(id, !(this.open.get(id) ?? fallback)); this.draw(); }
   turn(t, last) {
     const m = this.meta, live = last && this.live, box = el('div', 'turn');
-    if (t.notes) box.append(...t.notes.map((n, i) => this.user(n, `n:${t.id}:${i}`)));
+    if (t.notes) box.append(...t.notes.map((n, i) => this.user(n, `n:${t.id}:${i}`, t.user?.at)));
     const time = (x) => (x ? Date.parse(x) : NaN), start = time(t.user?.at || t.work[0]?.at);
     if (live || t.work.length) {
       const shown = this.open.get(t.id) ?? live, f = el('button', `fold${shown && t.work.length ? ' open' : ''}`), mk = el('span', 'mk');
@@ -301,17 +301,25 @@ class Chat {
     }
     return box;
   }
-  /** A part of the user message: the user's bubble, a quiet row for a note another agent sent (two lines; a click shows it all),
-   * or a divider that opens on a compaction's summary. `host.faces()`, with `host.zurs()`: the Zurs whose faces their notes show. */
-  user(n, id) {
+  /** A part of the user message: the user's bubble, a card for a note another agent sent (two lines, or one for "finished its
+   * turn"; a click shows it all), or a divider that opens on a compaction's summary. `host.noteZur(from)`: the sender's face
+   * and colour (#rrggbb), or null for a sender that is no Zur. */
+  user(n, id, at) {
     if (n.kind === 'user') { const b = el('div', 'bubble'); for (const p of n.images) { const c = el('span', 'shot', 'Screenshot'); c.title = p; b.append(c); } if (n.text) b.append(el('div', '', n.text)); return b; }
     const open = !!this.open.get(id), b = el('button', `${n.kind === 'note' ? 'note' : 'divider'}${open ? ' open' : ''}`);
     b.setAttribute('aria-expanded', open);
     b.onclick = () => this.toggle(id, false);
     if (n.kind === 'summary') { b.append(el('span', '', 'Earlier conversation summarized')); return open ? add(el('div', 'summed'), b, markdown(n.text)) : b; }
-    const zur = this.host.zurFace && [...(this.host.faces?.() || []), ...(this.host.zurs?.() || [])].includes(n.from);
-    add(b, add(el('span', 'who'), zur ? this.host.zurFace(n.from) : el('i')), add(el('span', 't'), el('b', '', `from ${n.from}`), ` · ${n.text}`));
+    const zur = this.host.noteZur?.(n.from), name = n.from.replace(/@[^@]*$/, '') || n.from, done = n.text.startsWith('finished its turn');
+    const time = at && !isNaN(Date.parse(at)) ? new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+    if (zur?.color) b.style.setProperty('--c', zur.color);
+    if (done) b.classList.add('one');
+    const head = add(el('span', 'h'), add(el('span', 'nf'), zur?.face || el('i')), el('b', '', name));
+    if (done && !open) add(head, el('span', 's', ['finished its turn', time].filter(Boolean).join(' · ')), el('span', 'more', 'Show'));
+    else add(head, el('span', 'tag', 'Note'), el('span', 's', [`→ ${this.meta.agentName}`, time].filter(Boolean).join(' · ')));
+    add(b, head, (!done || open) && el('span', 't', n.text), !open && !done && (n.text.length > 120 || n.text.includes('\n')) && el('span', 'more', 'Show all'));
     b.title = open ? 'Show less' : 'Show the whole note';
+    b.setAttribute('aria-label', `Note from ${name}: ${n.text}`);
     return b;
   }
   counts(c) { return [el('span', 'plus', `+${c.added}`), el('span', 'minus', `−${c.removed}`)]; }

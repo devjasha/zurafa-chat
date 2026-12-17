@@ -377,7 +377,7 @@ public struct TurnView: View, Equatable {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(turn.notes.enumerated()), id: \.offset) { _, note in
                 switch note.kind {
-                case .note: NoteRow(note: note)
+                case .note: NoteRow(note: note, to: agent.name, at: turn.start)
                 case .summary: SummaryLine(text: note.text)
                 case .user:
                     UserBubble(text: note.text, images: note.images)
@@ -618,33 +618,30 @@ private struct ScreenshotChip: View {
     }
 }
 
-/// A note another Zur or a crew agent sent, which Zurafa typed in as a user message: a quiet row, not
-/// the user's bubble. Two lines of it; a click shows it all.
+/// A note another Zur or a crew agent sent (NoteCard), with the sender's picture and its pixel avatar as a
+/// badge; else the pixel avatar; else a dot.
 private struct NoteRow: View {
     let note: UserNote
-    @State private var open = false
+    let to: String
+    let at: Date?
     @Environment(\.chatZurs) private var zurs
     @Environment(\.chatFaces) private var faces
 
     var body: some View {
-        Button { withAnimation(.snappy) { open.toggle() } } label: {
-            HStack(alignment: .top, spacing: 8) {
-                Group {
-                    if let zur = (faces + zurs).first(where: { $0.name == note.from }) { PixelAvatarView(avatar: zur.avatar, color: zur.color) }
-                    else { Circle().fill(Theme.inkSoft.opacity(0.6)).frame(width: 6, height: 6) }
-                }
-                .frame(width: 20, height: 20)
-                Text("\(Text("from \(note.from)").fontWeight(.semibold).foregroundStyle(Theme.ink)) · \(note.text)")
-                    .lineLimit(open ? nil : 2).multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 2)
+        let zur = ChatZur.sender(note.from, in: faces + zurs)
+        NoteCard(note: note, color: zur?.color, to: to, at: at, size: 12) {
+            if let zur, let photo = zur.photo {
+                Image(nsImage: photo).resizable().scaledToFill().clipShape(Circle())
+                    .overlay(alignment: .topTrailing) {
+                        PixelAvatarView(avatar: zur.avatar, color: zur.color).frame(width: 11, height: 11)
+                            .background(Theme.background, in: RoundedRectangle(cornerRadius: 2)).offset(x: 4, y: -4)
+                    }
+            } else if let zur {
+                PixelAvatarView(avatar: zur.avatar, color: zur.color)
+            } else {
+                NoteDot(color: nil)
             }
-            .font(.system(size: 12)).foregroundStyle(Theme.inkSoft)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .help(open ? "Show less" : "Show the whole note")
     }
 }
 

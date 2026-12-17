@@ -10,6 +10,17 @@ final class ZurTagTests: XCTestCase {
         XCTAssertEqual(Completion.zurTag("@api", zurs: ["api"], files: [])?.text, "")
     }
 
+    func testANoteNamesItsZurOnItsHost() {
+        var there = ChatZur(name: "giratina", avatar: "owl", color: "teal")
+        there.host = "studio"
+        let here = ChatZur(name: "giratina", avatar: "fox", color: "red"), other = ChatZur(name: "victini", avatar: "cat", color: "pink")
+        XCTAssertEqual(ChatZur.sender("giratina@studio", in: [here, there, other])?.host, "studio")
+        XCTAssertEqual(ChatZur.sender("giratina", in: [there, here])?.host, nil, "this machine's first")
+        XCTAssertEqual(ChatZur.sender("giratina@laptop", in: [there])?.host, "studio", "a host it doesn't know takes any of that name")
+        XCTAssertNil(ChatZur.sender("fix-paste", in: [here, other]))
+        XCTAssertEqual(noteSender("@x").name, "@x")
+    }
+
     func testFirstZurWins() {
         XCTAssertEqual(Completion.zurTag("@api and @web", zurs: ["web", "api"], files: [])?.zur, "api")
     }
