@@ -19,8 +19,9 @@ public struct ChatView: View {
     @FocusState private var composing: Bool
     /// Auto mode's first press on the approval card, waiting for the second.
     @State private var approvalPress = ChatPress()
-    /// ⌘⇧Y gave the approval card the keyboard; it goes when the card's focus does.
-    @State private var cardArmed = false
+    /// The prompt whose card ⌘⇧Y gave the keyboard: it goes when the card's focus does, and never carries over
+    /// to another prompt.
+    @State private var armedPrompt: String?
     @FocusState private var cardFocus: Bool
     /// Whether new lines scroll the chat: true until the reader scrolls up, again once they are back at the bottom.
     @State private var pinned = true
@@ -89,6 +90,7 @@ public struct ChatView: View {
             if focused { composing = true }
         }
         .onChange(of: focused) { if focused { composing = true } }
+        .onChange(of: agent.state == .blocked && agent.asksPermission ? agent.permission?.prompt : nil) { promptChanged(to: $1) }
     }
 
     /// Shows a page more of older turns, once those loaded run out after the feed read older lines.
@@ -112,17 +114,18 @@ public struct ChatView: View {
     /// The agent waits on a person: a permission prompt can be answered here; anything else in the terminal.
     @ViewBuilder private func blocked(_ m: ChatAgent) -> some View {
         if m.asksPermission, let p = m.permission {
-            ChatApprovalCard(permission: p, message: m.message, armed: cardArmed, answer: { answer($0, p) }, showTerminal: host.showTerminal, press: $approvalPress)
-                // Focusable only once ⌘⇧Y armed it: a click or a redraw never brings the keyboard here.
-                .focusable(cardArmed)
+            let armed = armedPrompt == p.prompt
+            ChatApprovalCard(permission: p, message: m.message, armed: armed, answer: { answer($0, p) }, showTerminal: host.showTerminal, press: $approvalPress)
+                // Focusable only once ⌘⇧Y armed it for this prompt: a click, a redraw or a new prompt never brings the keyboard here.
+                .focusable(armed)
                 .focusEffectDisabled()
                 .focused($cardFocus)
                 .onKeyPress(phases: .down) { approvalKey($0, p) }
-                .onChange(of: cardFocus) { if !cardFocus { cardArmed = false } }
+                .onChange(of: cardFocus) { if !cardFocus { armedPrompt = nil } }
                 .background {
                     // ⇧⌘Y from the message box or the card: the keyboard to the card.
                     if composing || cardFocus, !p.options.isEmpty {
-                        Button("Answer the Approval") { armCard() }.keyboardShortcut("y", modifiers: [.command, .shift])
+                        Button("Answer the Approval") { armCard(p.prompt) }.keyboardShortcut("y", modifiers: [.command, .shift])
                             .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
                     }
                 }
@@ -130,28 +133,38 @@ public struct ChatView: View {
         } else { waiting(m) }
     }
 
-    private func armCard() {
-        cardArmed = true
+    private func armCard(_ prompt: String) {
+        armedPrompt = prompt
         DispatchQueue.main.async { cardFocus = true } // once the card is focusable
+    }
+
+    /// Another prompt (or none) replaced the armed one: the keyboard goes back to the message box, and ⌘⇧Y must
+    /// arm the new card itself.
+    private func promptChanged(to prompt: String?) {
+        guard let armed = armedPrompt, armed != prompt else { return }
+        armedPrompt = nil
+        cardFocus = false
+        composing = true
     }
 
     /// Answers `p` with an option's number or "no"; then the keyboard goes back to the message box.
     private func answer(_ key: String, _ p: ChatPermission) {
         if let answerOption = host.answerOption { answerOption(key, p.prompt) }
         else if key == "1" || key == "no" { host.answerPermission(key == "1") }
-        cardArmed = false
+        armedPrompt = nil
         composing = true
     }
 
     /// The card's keys, only while ⌘⇧Y armed it (ChatApprovalKey). Esc without a menu gives the keyboard back.
     private func approvalKey(_ press: KeyPress, _ p: ChatPermission) -> KeyPress.Result {
-        guard cardArmed else { return .ignored }
+        // Armed for this very prompt: never for one that replaced it under the keyboard.
+        guard armedPrompt == p.prompt else { return .ignored }
         let key = ChatApprovalKey.of(characters: press.characters, escape: press.key == .escape, isReturn: press.key == .return,
                                      command: press.modifiers.contains(.command), otherModifiers: !press.modifiers.isDisjoint(with: [.control, .option]),
-                                     armed: cardArmed, labels: p.options)
+                                     armed: true, labels: p.options)
         switch key {
         case nil:
-            if press.key == .escape { cardArmed = false; composing = true; return .handled }
+            if press.key == .escape { armedPrompt = nil; composing = true; return .handled }
             return .ignored
         case .no: answer("no", p)
         case let .option(n): if let pick = approvalPress.press(n, labels: p.options) { answer(String(pick), p) }

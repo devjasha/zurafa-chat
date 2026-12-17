@@ -176,13 +176,13 @@ class Chat {
       if (!p?.options.length) return;
       e.preventDefault();
       e.stopPropagation(); // not the app's own Ctrl+Shift+Y as well
-      this.cardArmed = true;
+      this.armedPrompt = p.prompt;
       this.drawAsk(true);
     });
     // The keyboard left the card (a click into the message box, say): the card answers no keys any more.
     this.ask.addEventListener('focusout', (e) => {
-      if (this.redrawing || !this.cardArmed || this.ask.contains(e.relatedTarget)) return;
-      this.cardArmed = false;
+      if (this.redrawing || !this.armedPrompt || this.ask.contains(e.relatedTarget)) return;
+      this.armedPrompt = null;
       this.drawAsk();
     });
     this.box.append(this.log, add(el('div', 'col760'), this.ask, this.input.form, this.under));
@@ -360,7 +360,7 @@ class Chat {
   }
   /** The keyboard back to the message box. */
   leaveCard() {
-    this.cardArmed = false;
+    this.armedPrompt = null;
     this.drawAsk();
     this.input.text.focus();
   }
@@ -373,12 +373,14 @@ class Chat {
   }
   /** The approval card above the composer: what the prompt wants, the command, its options in a 2×2 grid. */
   approvalCard(p) {
-    const c = el('div', `card2 approve${this.cardArmed ? ' armed' : ''}`), head = el('div', 'head'), grid = el('div', 'opts');
-    if (this.cardArmed) {
+    // Armed only for this very prompt (drawAsk drops one armed for a prompt that was replaced).
+    const armed = this.armedPrompt === p.prompt;
+    const c = el('div', `card2 approve${armed ? ' armed' : ''}`), head = el('div', 'head'), grid = el('div', 'opts');
+    if (armed) {
       // Focusable, and its keys live, only once Ctrl/Cmd+Shift+Y armed it: a click never does.
       c.tabIndex = -1;
       c.onkeydown = (e) => {
-        const k = M.approvalKey(e, this.cardArmed, p.options);
+        const k = M.approvalKey(e, this.armedPrompt === p.prompt, p.options);
         if (k == null) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.leaveCard(); } return; }
         e.preventDefault();
         e.stopPropagation();
@@ -403,17 +405,21 @@ class Chat {
       if (warning) cell.append(el('small', 'warn', warning));
       grid.append(cell);
     });
-    c.append(grid, el('small', 'hint', `${this.cardArmed ? '' : 'Ctrl+Shift+Y for the keyboard: '}1–${p.options.length} pick · Esc No · Ctrl+Enter Yes`));
+    c.append(grid, el('small', 'hint', `${armed ? '' : 'Ctrl+Shift+Y for the keyboard: '}1–${p.options.length} pick · Esc No · Ctrl+Enter Yes`));
     return c;
   }
   /** `claim`: Ctrl/Cmd+Shift+Y just armed the card, so it takes the keyboard. Otherwise a redraw gives the card the
    *  keyboard back only if it had it: a new card or a status update never takes it from the message box. */
   drawAsk(claim = false) {
     const had = this.ask.contains(document.activeElement);
-    if (!claim && !had) this.cardArmed = false;
+    if (!claim && !had) this.armedPrompt = null;
+    // Another prompt replaced the armed one: the keyboard goes back to the message box; Ctrl/Cmd+Shift+Y arms the new card.
+    const gone = this.armedPrompt && this.armedPrompt !== this.permission()?.prompt;
+    if (gone) this.armedPrompt = null;
     this.redrawing = true;
     try { this.drawCards(); } finally { this.redrawing = false; }
-    if (this.cardArmed) this.ask.querySelector('.approve')?.focus();
+    if (this.armedPrompt) this.ask.querySelector('.approve')?.focus();
+    else if (gone && had) this.input.text.focus();
   }
   drawCards() {
     const m = this.meta, q = this.live && this.data.items.findLast((i) => i.questions?.length && i.result === undefined);
