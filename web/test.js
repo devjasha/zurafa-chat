@@ -80,11 +80,13 @@ test('user notes', () => {
   assert.deepEqual(M.turns([{ kind: 'user', id: '1', text: zurafa('t45 fix-paste', 'hi') }], false)[0].notes.map((n) => n.kind), ['note']);
 });
 
-test('approval keys answer only while the message box is empty, and Enter never approves', () => {
-  const labels = ['Yes', 'Yes, and don’t ask again for npm test', 'No'], k = (key, x = {}) => M.approvalKey({ key, ...x }, x.empty ?? true, x.labels || labels);
+test('approval keys answer only on a card Ctrl+Shift+Y armed, and Enter never approves', () => {
+  const labels = ['Yes', 'Yes, and don’t ask again for npm test', 'No'], k = (key, x = {}) => M.approvalKey({ key, ...x }, x.armed ?? true, x.labels || labels);
   assert.equal(k('2'), 2);
   assert.equal(k('Escape'), 'no');
-  assert.equal(k('2', { empty: false }), null, 'a digit in a message is text');
+  assert.equal(k('2', { armed: false }), null, 'not armed: a digit is text');
+  assert.equal(k('Escape', { armed: false }), null);
+  assert.equal(k('Enter', { ctrlKey: true, armed: false }), null);
   assert.equal(k('4'), null);
   assert.equal(k('2', { altKey: true }), null);
   assert.equal(k('2', { ctrlKey: true }), null);

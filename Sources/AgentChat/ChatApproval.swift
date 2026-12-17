@@ -20,15 +20,15 @@ struct ChatPress {
     func isArmed(_ n: Int, now: Date = Date()) -> Bool { armed.map { $0.option == n && now < $0.until } ?? false }
 }
 
-/// A key in the chat's message box while a permission prompt's menu is up: 1–9 pick, Esc says No, ⌘↩ says
-/// Yes (only while option 1 is a plain Yes). Only while the box is empty, so what you type is never an
-/// answer; and plain Return never approves.
+/// A key on the chat's approval card: 1–9 pick, Esc says No, ⌘↩ says Yes (only while option 1 is a plain
+/// Yes). Only while the card is `armed`, by ⌘⇧Y: the message box never answers, since every message starts
+/// in an empty box; and plain Return never approves.
 enum ChatApprovalKey: Equatable {
     case option(Int), no
 
     static func of(characters: String, escape: Bool, isReturn: Bool, command: Bool, otherModifiers: Bool = false,
-                   draftEmpty: Bool, labels: [String]) -> ChatApprovalKey? {
-        guard draftEmpty, !labels.isEmpty, !otherModifiers else { return nil }
+                   armed: Bool, labels: [String]) -> ChatApprovalKey? {
+        guard armed, !labels.isEmpty, !otherModifiers else { return nil }
         if escape { return command ? nil : .no }
         if isReturn { return command && plainYes(labels) ? .option(1) : nil }
         guard !command, characters.count == 1, let n = Int(characters), (1...labels.count).contains(n) else { return nil }
@@ -48,6 +48,8 @@ enum ChatApprovalKey: Equatable {
 struct ChatApprovalCard: View {
     let permission: ChatPermission
     let message: String?
+    /// ⌘⇧Y brought the keyboard here: the card shows its focus and its keys.
+    var armed = false
     var answer: (String) -> Void
     var showTerminal: () -> Void
     @Binding var press: ChatPress
@@ -74,13 +76,14 @@ struct ChatApprovalCard: View {
                 LazyVGrid(columns: [GridItem(.flexible(), alignment: .top), GridItem(.flexible(), alignment: .top)], alignment: .leading, spacing: 6) {
                     ForEach(Array(permission.options.enumerated()), id: \.offset) { option($0 + 1, $1) }
                 }
-                Text("1–\(permission.options.count) pick · Esc No · ⌘↩ Yes, while the message box is empty")
+                Text(armed ? "1–\(permission.options.count) pick · Esc No · ⌘↩ Yes" : "⇧⌘Y for the keyboard: 1–\(permission.options.count) pick · Esc No · ⌘↩ Yes")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
         }
         .font(.system(size: 12))
         .padding(10)
         .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay { if armed { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.accentColor, lineWidth: 2) } }
         .padding(.bottom, 8)
     }
 

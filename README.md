@@ -44,8 +44,9 @@ and put its `box` in the page. The host:
 - `press(keys)`, `answerPermission(ok)`, `showTerminal()`, `change({ model, effort, mode })`
 - optionally `zurs()`, `joinZur(name)` and `zurFace(name)`: the Zurs a message may tag ("@NAME"), joining one's crew, and a Zur's face as an element
 - optionally `answerOption(key, prompt)` and `optionWarning(n, labels)`: with `answerOption`, a permission prompt is a
-  card above the composer with what it wants, the command and its options (1–9 pick, Esc No, Ctrl/Cmd+Enter a plain
-  Yes, while the message box is empty; auto mode takes a second press). `key` is an option's number or "no", for
+  card above the composer with what it wants, the command and its options. Click an option, or press Ctrl/Cmd+Shift+Y
+  in the chat to give the card the keyboard: then 1–9 pick, Esc No, Ctrl/Cmd+Enter a plain Yes; auto mode takes a
+  second press. The message box never answers, and a redraw or a new card never takes its keyboard. `key` is an option's number or "no", for
   prompt `prompt` only. `optionWarning` puts a warning under an option (Codex's "always"). Without them, Deny and
   Allow; plain Enter never approves.
 - optionally `faces()`: more Zur names whose notes in the chat show their face (`zurFace`), as on the Mac `chatFaces`

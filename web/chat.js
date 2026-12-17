@@ -169,14 +169,21 @@ class Chat {
       this.draw(true);
       return true;
     }, () => (this.host.joinZur && this.host.zurs?.()) || [], this.host.zurFace);
-    // A permission prompt's keys, while its menu is up and the message box is empty.
-    this.input.text.addEventListener('keydown', (e) => {
+    // Ctrl/Cmd+Shift+Y in the chat: the keyboard to the approval card. The message box itself never answers.
+    this.box.addEventListener('keydown', (e) => {
+      if (!((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'y')) return;
       const p = this.permission();
-      const k = p && M.approvalKey(e, !this.input.text.value, p.options);
-      if (k == null) return;
+      if (!p?.options.length) return;
       e.preventDefault();
-      e.stopPropagation();
-      if (k === 'no') this.answer(p, 'no'); else this.press(p, k);
+      e.stopPropagation(); // not the app's own Ctrl+Shift+Y as well
+      this.cardArmed = true;
+      this.drawAsk(true);
+    });
+    // The keyboard left the card (a click into the message box, say): the card answers no keys any more.
+    this.ask.addEventListener('focusout', (e) => {
+      if (this.redrawing || !this.cardArmed || this.ask.contains(e.relatedTarget)) return;
+      this.cardArmed = false;
+      this.drawAsk();
     });
     this.box.append(this.log, add(el('div', 'col760'), this.ask, this.input.form, this.under));
     this.box.lastChild.style.paddingBottom = '10px';
@@ -349,7 +356,13 @@ class Chat {
   answer(p, key) {
     this.armed = null;
     this.host.answerOption(key === 'no' ? 'no' : String(key), p.prompt);
-    if (key === 'no') this.input.text.focus();
+    this.leaveCard();
+  }
+  /** The keyboard back to the message box. */
+  leaveCard() {
+    this.cardArmed = false;
+    this.drawAsk();
+    this.input.text.focus();
   }
   press(p, n) {
     const r = M.pressOption(this.armed, n, p.options);
@@ -360,7 +373,18 @@ class Chat {
   }
   /** The approval card above the composer: what the prompt wants, the command, its options in a 2×2 grid. */
   approvalCard(p) {
-    const c = el('div', 'card2 approve'), head = el('div', 'head'), grid = el('div', 'opts');
+    const c = el('div', `card2 approve${this.cardArmed ? ' armed' : ''}`), head = el('div', 'head'), grid = el('div', 'opts');
+    if (this.cardArmed) {
+      // Focusable, and its keys live, only once Ctrl/Cmd+Shift+Y armed it: a click never does.
+      c.tabIndex = -1;
+      c.onkeydown = (e) => {
+        const k = M.approvalKey(e, this.cardArmed, p.options);
+        if (k == null) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.leaveCard(); } return; }
+        e.preventDefault();
+        e.stopPropagation();
+        if (k === 'no') this.answer(p, 'no'); else this.press(p, k);
+      };
+    }
     const open = el('button', 'link', 'Open terminal ›');
     open.onclick = () => this.host.showTerminal();
     add(head, app.icon('hand', 14), el('b', '', p.title || 'Needs your permission'), el('span', 'grow'), open);
@@ -379,10 +403,19 @@ class Chat {
       if (warning) cell.append(el('small', 'warn', warning));
       grid.append(cell);
     });
-    c.append(grid, el('small', 'hint', `1–${p.options.length} pick · Esc No · Ctrl+Enter Yes, while the message box is empty`));
+    c.append(grid, el('small', 'hint', `${this.cardArmed ? '' : 'Ctrl+Shift+Y for the keyboard: '}1–${p.options.length} pick · Esc No · Ctrl+Enter Yes`));
     return c;
   }
-  drawAsk() {
+  /** `claim`: Ctrl/Cmd+Shift+Y just armed the card, so it takes the keyboard. Otherwise a redraw gives the card the
+   *  keyboard back only if it had it: a new card or a status update never takes it from the message box. */
+  drawAsk(claim = false) {
+    const had = this.ask.contains(document.activeElement);
+    if (!claim && !had) this.cardArmed = false;
+    this.redrawing = true;
+    try { this.drawCards(); } finally { this.redrawing = false; }
+    if (this.cardArmed) this.ask.querySelector('.approve')?.focus();
+  }
+  drawCards() {
     const m = this.meta, q = this.live && this.data.items.findLast((i) => i.questions?.length && i.result === undefined);
     if (q && !this.answered.has(q.id)) { if (this.ask.dataset.q !== q.id) { this.ask.dataset.q = q.id; this.question(q, []); } return; }
     delete this.ask.dataset.q;

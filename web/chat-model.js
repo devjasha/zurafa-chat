@@ -111,11 +111,11 @@
   const isAutoMode = (label) => /auto mode/i.test(label || '');
   /** Option 1 says Yes, not "always", "don't ask again" or auto mode. */
   const plainYes = (labels) => { const l = (labels[0] || '').toLowerCase().replace(/’/g, "'"); return l.startsWith('yes') && !/auto mode|always|don't ask again/.test(l); };
-  /** A key in the message box while a permission prompt's menu is up: an option's number, 'no', or null (the
-   *  key is the box's). Only while the box is empty, so what you type is never an answer; plain Enter never
+  /** A key on the approval card: an option's number, 'no', or null (not the card's). Only while Ctrl/Cmd+Shift+Y
+   *  `armed` it: the message box never answers, since every message starts in an empty box. Plain Enter never
    *  approves, Ctrl/Cmd+Enter only a plain Yes. */
-  function approvalKey(e, draftEmpty, labels) {
-    if (!draftEmpty || !labels?.length || e.altKey || e.isComposing) return null;
+  function approvalKey(e, armed, labels) {
+    if (!armed || !labels?.length || e.altKey || e.isComposing) return null;
     const cmd = e.ctrlKey || e.metaKey;
     if (e.key === 'Escape') return cmd || e.shiftKey ? null : 'no';
     if (e.key === 'Enter') return cmd && !e.shiftKey && plainYes(labels) ? 1 : null;

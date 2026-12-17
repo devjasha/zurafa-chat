@@ -7,15 +7,15 @@ final class ChatApprovalTests: XCTestCase {
     let auto = ["Yes, and use auto mode", "Yes, manually approve edits", "No, keep planning"]
 
     private func key(_ c: String, escape: Bool = false, ret: Bool = false, command: Bool = false, other: Bool = false,
-                     empty: Bool = true, labels: [String]? = nil) -> ChatApprovalKey? {
-        ChatApprovalKey.of(characters: c, escape: escape, isReturn: ret, command: command, otherModifiers: other, draftEmpty: empty, labels: labels ?? claude)
+                     armed: Bool = true, labels: [String]? = nil) -> ChatApprovalKey? {
+        ChatApprovalKey.of(characters: c, escape: escape, isReturn: ret, command: command, otherModifiers: other, armed: armed, labels: labels ?? claude)
     }
 
-    func testKeysPickOnlyWhileTheMessageBoxIsEmpty() {
+    func testKeysPickOnlyOnAnArmedCard() {
         XCTAssertEqual(key("2"), .option(2))
         XCTAssertEqual(key("", escape: true), .no)
-        XCTAssertNil(key("2", empty: false), "a digit typed into a message is text")
-        XCTAssertNil(key("", escape: true, empty: false))
+        XCTAssertNil(key("2", armed: false), "not armed by ⌘⇧Y: a digit is text")
+        XCTAssertNil(key("", escape: true, armed: false))
         XCTAssertNil(key("4"), "no option 4")
         XCTAssertNil(key("2", other: true), "⌃2 / ⌥2 are not answers")
         XCTAssertNil(key("2", command: true))
@@ -27,7 +27,7 @@ final class ChatApprovalTests: XCTestCase {
         XCTAssertEqual(key("\r", ret: true, command: true), .option(1))
         XCTAssertNil(key("\r", ret: true, command: true, labels: auto), "option 1 is auto mode")
         XCTAssertNil(key("\r", ret: true, command: true, labels: ["Yes, always allow", "No"]))
-        XCTAssertNil(key("\r", ret: true, command: true, empty: false))
+        XCTAssertNil(key("\r", ret: true, command: true, armed: false))
     }
 
     func testAutoModeTakesASecondPress() {

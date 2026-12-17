@@ -19,6 +19,9 @@ public struct ChatView: View {
     @FocusState private var composing: Bool
     /// Auto mode's first press on the approval card, waiting for the second.
     @State private var approvalPress = ChatPress()
+    /// ⌘⇧Y gave the approval card the keyboard; it goes when the card's focus does.
+    @State private var cardArmed = false
+    @FocusState private var cardFocus: Bool
     /// Whether new lines scroll the chat: true until the reader scrolls up, again once they are back at the bottom.
     @State private var pinned = true
     /// How many of the newest turns are laid out; a tab switch builds a new chat, so a long one stays cheap to open.
@@ -109,26 +112,47 @@ public struct ChatView: View {
     /// The agent waits on a person: a permission prompt can be answered here; anything else in the terminal.
     @ViewBuilder private func blocked(_ m: ChatAgent) -> some View {
         if m.asksPermission, let p = m.permission {
-            ChatApprovalCard(permission: p, message: m.message, answer: { answer($0, p) }, showTerminal: host.showTerminal, press: $approvalPress)
+            ChatApprovalCard(permission: p, message: m.message, armed: cardArmed, answer: { answer($0, p) }, showTerminal: host.showTerminal, press: $approvalPress)
+                // Focusable only once ⌘⇧Y armed it: a click or a redraw never brings the keyboard here.
+                .focusable(cardArmed)
+                .focusEffectDisabled()
+                .focused($cardFocus)
+                .onKeyPress(phases: .down) { approvalKey($0, p) }
+                .onChange(of: cardFocus) { if !cardFocus { cardArmed = false } }
+                .background {
+                    // ⇧⌘Y from the message box or the card: the keyboard to the card.
+                    if composing || cardFocus, !p.options.isEmpty {
+                        Button("Answer the Approval") { armCard() }.keyboardShortcut("y", modifiers: [.command, .shift])
+                            .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
+                    }
+                }
                 .id(p.prompt)
         } else { waiting(m) }
     }
 
-    /// Answers `p` with an option's number or "no"; after No, the keyboard goes back to the message box.
+    private func armCard() {
+        cardArmed = true
+        DispatchQueue.main.async { cardFocus = true } // once the card is focusable
+    }
+
+    /// Answers `p` with an option's number or "no"; then the keyboard goes back to the message box.
     private func answer(_ key: String, _ p: ChatPermission) {
         if let answerOption = host.answerOption { answerOption(key, p.prompt) }
         else if key == "1" || key == "no" { host.answerPermission(key == "1") }
-        if key == "no" { composing = true }
+        cardArmed = false
+        composing = true
     }
 
-    /// The message box's keys while a permission prompt's menu is up and the box is empty (ChatApprovalKey).
-    private func approvalKey(_ press: KeyPress, _ m: ChatAgent) -> KeyPress.Result {
-        guard m.state == .blocked, m.asksPermission, let p = m.permission else { return .ignored }
+    /// The card's keys, only while ⌘⇧Y armed it (ChatApprovalKey). Esc without a menu gives the keyboard back.
+    private func approvalKey(_ press: KeyPress, _ p: ChatPermission) -> KeyPress.Result {
+        guard cardArmed else { return .ignored }
         let key = ChatApprovalKey.of(characters: press.characters, escape: press.key == .escape, isReturn: press.key == .return,
                                      command: press.modifiers.contains(.command), otherModifiers: !press.modifiers.isDisjoint(with: [.control, .option]),
-                                     draftEmpty: draft.isEmpty, labels: p.options)
+                                     armed: cardArmed, labels: p.options)
         switch key {
-        case nil: return .ignored
+        case nil:
+            if press.key == .escape { cardArmed = false; composing = true; return .handled }
+            return .ignored
         case .no: answer("no", p)
         case let .option(n): if let pick = approvalPress.press(n, labels: p.options) { answer(String(pick), p) }
         }
@@ -158,7 +182,7 @@ public struct ChatView: View {
     private func composer(_ m: ChatAgent) -> some View {
         var settings = feed.log.settings
         settings.merge(changed)
-        return Composer(draft: $draft, focus: $composing, agent: m.id, dir: m.dir ?? NSHomeDirectory(), keys: { approvalKey($0, m) }, send: send) {
+        return Composer(draft: $draft, focus: $composing, agent: m.id, dir: m.dir ?? NSHomeDirectory(), send: send) {
             // Only Claude Code takes these while it runs; the others show what they started with.
             AgentControls(agent: m.id, settings: settings, change: m.id == "claude" && host.change != nil ? apply : nil, attach: attach)
         }
@@ -960,11 +984,9 @@ private struct TableCard: View {
 /// The chat's input, as in Monocode: the text on top, the agent's chips and the send button under it.
 public struct Composer<Chips: View>: View {
     public init(draft: Binding<String>, placeholder: String = "Ask, build, / for commands, @ for references…", focus: FocusState<Bool>.Binding, agent: String = "",
-                dir: String? = nil, attached: Binding<[URL]>? = nil, keys: ((KeyPress) -> KeyPress.Result)? = nil, send: @escaping () -> Void,
-                @ViewBuilder chips: () -> Chips) {
+                dir: String? = nil, attached: Binding<[URL]>? = nil, send: @escaping () -> Void, @ViewBuilder chips: () -> Chips) {
         _draft = draft
         (self.placeholder, self.focus, self.agent, self.dir, self.attached, self.send, self.chips) = (placeholder, focus, agent, dir, attached, send, chips())
-        self.keys = keys
     }
 
     @Binding var draft: String
@@ -976,8 +998,6 @@ public struct Composer<Chips: View>: View {
     /// Set when the sender takes the images itself, as files rather than @-mentions (Hermes).
     let attached: Binding<[URL]>?
     let send: () -> Void
-    /// Sees each key first (an approval card's keys); .ignored passes it on.
-    let keys: ((KeyPress) -> KeyPress.Result)?
     let chips: Chips
     @ObservedObject private var catalog = CompletionCatalog.shared
     @Environment(\.chatZurs) private var zurs
@@ -1016,7 +1036,6 @@ public struct Composer<Chips: View>: View {
                 .frame(minHeight: 44, alignment: .topLeading)
                 .focused(focus)
                 .onSubmit(submit)
-                .onKeyPress(phases: .down) { keys?($0) ?? .ignored }
                 .onChange(of: draft) { selected = 0 }
                 .onKeyPress(.downArrow) { move(1, in: shown) }
                 .onKeyPress(.upArrow) { move(-1, in: shown) }
