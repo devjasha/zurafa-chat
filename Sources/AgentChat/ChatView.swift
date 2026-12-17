@@ -17,6 +17,8 @@ public struct ChatView: View {
     /// Questions answered here, hidden until the agent's transcript shows the answer.
     @State private var answered: Set<String> = []
     @FocusState private var composing: Bool
+    /// Auto mode's first press on the approval card, waiting for the second.
+    @State private var approvalPress = ChatPress()
     /// Whether new lines scroll the chat: true until the reader scrolls up, again once they are back at the bottom.
     @State private var pinned = true
     /// How many of the newest turns are laid out; a tab switch builds a new chat, so a long one stays cheap to open.
@@ -104,15 +106,45 @@ public struct ChatView: View {
     /// A reading column, as in Monocode: a wide pane centers the chat instead of stretching lines.
     public static let width: CGFloat = 760
 
-    /// The agent waits on a person: Claude's permission prompt can be answered here; anything else in the terminal.
-    private func blocked(_ m: ChatAgent) -> some View {
+    /// The agent waits on a person: a permission prompt can be answered here; anything else in the terminal.
+    @ViewBuilder private func blocked(_ m: ChatAgent) -> some View {
+        if m.asksPermission, let p = m.permission {
+            ChatApprovalCard(permission: p, message: m.message, answer: { answer($0, p) }, showTerminal: host.showTerminal, press: $approvalPress)
+                .id(p.prompt)
+        } else { waiting(m) }
+    }
+
+    /// Answers `p` with an option's number or "no"; after No, the keyboard goes back to the message box.
+    private func answer(_ key: String, _ p: ChatPermission) {
+        if let answerOption = host.answerOption { answerOption(key, p.prompt) }
+        else if key == "1" || key == "no" { host.answerPermission(key == "1") }
+        if key == "no" { composing = true }
+    }
+
+    /// The message box's keys while a permission prompt's menu is up and the box is empty (ChatApprovalKey).
+    private func approvalKey(_ press: KeyPress, _ m: ChatAgent) -> KeyPress.Result {
+        guard m.state == .blocked, m.asksPermission, let p = m.permission else { return .ignored }
+        let key = ChatApprovalKey.of(characters: press.characters, escape: press.key == .escape, isReturn: press.key == .return,
+                                     command: press.modifiers.contains(.command), otherModifiers: !press.modifiers.isDisjoint(with: [.control, .option]),
+                                     draftEmpty: draft.isEmpty, labels: p.options)
+        switch key {
+        case nil: return .ignored
+        case .no: answer("no", p)
+        case let .option(n): if let pick = approvalPress.press(n, labels: p.options) { answer(String(pick), p) }
+        }
+        return .handled
+    }
+
+    /// Waiting on something only the terminal can answer, or a host that gives no prompt's menu.
+    private func waiting(_ m: ChatAgent) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
             Text(m.message ?? "Waiting for you").lineLimit(2)
             Spacer(minLength: 0)
             if m.asksPermission {
+                // No default action: plain Return in the message box never approves.
                 Button("Deny") { host.answerPermission(false) }
-                Button("Allow") { host.answerPermission(true) }.keyboardShortcut(.defaultAction)
+                Button("Allow") { host.answerPermission(true) }
             } else {
                 Button("Answer in Terminal") { host.showTerminal() }
             }
@@ -126,7 +158,7 @@ public struct ChatView: View {
     private func composer(_ m: ChatAgent) -> some View {
         var settings = feed.log.settings
         settings.merge(changed)
-        return Composer(draft: $draft, focus: $composing, agent: m.id, dir: m.dir ?? NSHomeDirectory(), send: send) {
+        return Composer(draft: $draft, focus: $composing, agent: m.id, dir: m.dir ?? NSHomeDirectory(), keys: { approvalKey($0, m) }, send: send) {
             // Only Claude Code takes these while it runs; the others show what they started with.
             AgentControls(agent: m.id, settings: settings, change: m.id == "claude" && host.change != nil ? apply : nil, attach: attach)
         }
@@ -928,9 +960,11 @@ private struct TableCard: View {
 /// The chat's input, as in Monocode: the text on top, the agent's chips and the send button under it.
 public struct Composer<Chips: View>: View {
     public init(draft: Binding<String>, placeholder: String = "Ask, build, / for commands, @ for references…", focus: FocusState<Bool>.Binding, agent: String = "",
-                dir: String? = nil, attached: Binding<[URL]>? = nil, send: @escaping () -> Void, @ViewBuilder chips: () -> Chips) {
+                dir: String? = nil, attached: Binding<[URL]>? = nil, keys: ((KeyPress) -> KeyPress.Result)? = nil, send: @escaping () -> Void,
+                @ViewBuilder chips: () -> Chips) {
         _draft = draft
         (self.placeholder, self.focus, self.agent, self.dir, self.attached, self.send, self.chips) = (placeholder, focus, agent, dir, attached, send, chips())
+        self.keys = keys
     }
 
     @Binding var draft: String
@@ -942,6 +976,8 @@ public struct Composer<Chips: View>: View {
     /// Set when the sender takes the images itself, as files rather than @-mentions (Hermes).
     let attached: Binding<[URL]>?
     let send: () -> Void
+    /// Sees each key first (an approval card's keys); .ignored passes it on.
+    let keys: ((KeyPress) -> KeyPress.Result)?
     let chips: Chips
     @ObservedObject private var catalog = CompletionCatalog.shared
     @Environment(\.chatZurs) private var zurs
@@ -980,6 +1016,7 @@ public struct Composer<Chips: View>: View {
                 .frame(minHeight: 44, alignment: .topLeading)
                 .focused(focus)
                 .onSubmit(submit)
+                .onKeyPress(phases: .down) { keys?($0) ?? .ignored }
                 .onChange(of: draft) { selected = 0 }
                 .onKeyPress(.downArrow) { move(1, in: shown) }
                 .onKeyPress(.upArrow) { move(-1, in: shown) }

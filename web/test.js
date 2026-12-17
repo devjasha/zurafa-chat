@@ -79,3 +79,27 @@ test('user notes', () => {
   assert.deepEqual(M.userNotes(`\n${text}`), [{ kind: 'summary', text }]);
   assert.deepEqual(M.turns([{ kind: 'user', id: '1', text: zurafa('t45 fix-paste', 'hi') }], false)[0].notes.map((n) => n.kind), ['note']);
 });
+
+test('approval keys answer only while the message box is empty, and Enter never approves', () => {
+  const labels = ['Yes', 'Yes, and don’t ask again for npm test', 'No'], k = (key, x = {}) => M.approvalKey({ key, ...x }, x.empty ?? true, x.labels || labels);
+  assert.equal(k('2'), 2);
+  assert.equal(k('Escape'), 'no');
+  assert.equal(k('2', { empty: false }), null, 'a digit in a message is text');
+  assert.equal(k('4'), null);
+  assert.equal(k('2', { altKey: true }), null);
+  assert.equal(k('2', { ctrlKey: true }), null);
+  assert.equal(k('Enter'), null, 'plain Enter');
+  assert.equal(k('Enter', { ctrlKey: true }), 1);
+  assert.equal(k('Enter', { metaKey: true, labels: ['Yes, and use auto mode', 'No'] }), null);
+  assert.equal(k('Enter', { ctrlKey: true, labels: ['Yes, always allow', 'No'] }), null);
+  assert.equal(k('2', { labels: [] }), null, 'no menu yet');
+});
+
+test('auto mode takes a second press within 4 s', () => {
+  const labels = ['Yes, and use auto mode', 'No'];
+  const a = M.pressOption(null, 1, labels, 0);
+  assert.deepEqual(a, { armed: { n: 1, until: 4000 } });
+  assert.deepEqual(M.pressOption(a.armed, 1, labels, 1000), { answer: 1 });
+  assert.ok(M.pressOption(a.armed, 1, labels, 5000).armed, 'too late');
+  assert.deepEqual(M.pressOption(a.armed, 2, labels, 1000), { answer: 2 });
+});

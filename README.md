@@ -37,12 +37,17 @@ Call `ZurafaChat.setup` once with the app's `icon`, `glyph`, `spinner`, `tool`, 
 `title(agent)`, `branch(path)`, `copy(text)` and `open(url)`. Then `new ZurafaChat.Chat(host, key)` for each pane,
 and put its `box` in the page. The host:
 
-- `meta()`: the pane now: `{ agent, program, agentName, state, path, permission, record: { msg } }`
+- `meta()`: the pane now: `{ agent, program, agentName, state, path, permission, record: { msg, prompt, title, detail, options } }`
 - `read(from)`: transcript lines from an index, as `{ lines, next }`; `over: true` in it starts the chat over from `lines`
 - optionally `hasEarlier()` and `earlier()`: whether older lines are left, and reading them: every line read so far, oldest first, or null
 - `type(text)`: sends a message; resolves to a problem to show, or nothing
 - `press(keys)`, `answerPermission(ok)`, `showTerminal()`, `change({ model, effort, mode })`
 - optionally `zurs()`, `joinZur(name)` and `zurFace(name)`: the Zurs a message may tag ("@NAME"), joining one's crew, and a Zur's face as an element
+- optionally `answerOption(key, prompt)` and `optionWarning(n, labels)`: with `answerOption`, a permission prompt is a
+  card above the composer with what it wants, the command and its options (1–9 pick, Esc No, Ctrl/Cmd+Enter a plain
+  Yes, while the message box is empty; auto mode takes a second press). `key` is an option's number or "no", for
+  prompt `prompt` only. `optionWarning` puts a warning under an option (Codex's "always"). Without them, Deny and
+  Allow; plain Enter never approves.
 - optionally `faces()`: more Zur names whose notes in the chat show their face (`zurFace`), as on the Mac `chatFaces`
 
 The page defines the colors and fonts (`--ink`, `--soft`, `--accent`, `--i3`, `--i6`, `--i10`, `--i50`, `--mono`),

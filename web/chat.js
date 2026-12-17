@@ -169,6 +169,15 @@ class Chat {
       this.draw(true);
       return true;
     }, () => (this.host.joinZur && this.host.zurs?.()) || [], this.host.zurFace);
+    // A permission prompt's keys, while its menu is up and the message box is empty.
+    this.input.text.addEventListener('keydown', (e) => {
+      const p = this.permission();
+      const k = p && M.approvalKey(e, !this.input.text.value, p.options);
+      if (k == null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (k === 'no') this.answer(p, 'no'); else this.press(p, k);
+    });
     this.box.append(this.log, add(el('div', 'col760'), this.ask, this.input.form, this.under));
     this.box.lastChild.style.paddingBottom = '10px';
     this.read();
@@ -330,12 +339,57 @@ class Chat {
     if (i.result && (!i.edits?.length || !i.ok)) box.append(el('div', `out${i.ok ? '' : ' bad'}`, i.result));
     return box;
   }
+  /** The permission prompt the card shows: its id, what it wants and, once the terminal shows it, its menu. Only
+   *  from a host that answers by prompt (answerOption); others get Deny and Allow. */
+  permission() {
+    const m = this.meta, r = m.record;
+    if (m.state !== 'blocked' || !m.permission || !this.host.answerOption || !r?.prompt) return null;
+    return { prompt: r.prompt, title: r.title, detail: r.detail, msg: r.msg, options: r.options || [] };
+  }
+  answer(p, key) {
+    this.armed = null;
+    this.host.answerOption(key === 'no' ? 'no' : String(key), p.prompt);
+    if (key === 'no') this.input.text.focus();
+  }
+  press(p, n) {
+    const r = M.pressOption(this.armed, n, p.options);
+    if (r.answer) return this.answer(p, r.answer);
+    this.armed = r.armed;
+    this.drawAsk();
+    setTimeout(() => { if (this.armed === r.armed) { this.armed = null; this.drawAsk(); } }, 4050);
+  }
+  /** The approval card above the composer: what the prompt wants, the command, its options in a 2×2 grid. */
+  approvalCard(p) {
+    const c = el('div', 'card2 approve'), head = el('div', 'head'), grid = el('div', 'opts');
+    const open = el('button', 'link', 'Open terminal ›');
+    open.onclick = () => this.host.showTerminal();
+    add(head, app.icon('hand', 14), el('b', '', p.title || 'Needs your permission'), el('span', 'grow'), open);
+    c.append(head);
+    if (p.msg) c.append(el('div', 'msg', p.msg));
+    if (p.detail) c.append(el('pre', 'detail', p.detail));
+    if (!p.options.length) { c.append(el('small', '', 'Waiting for the prompt’s menu…')); return c; }
+    p.options.forEach((label, i) => {
+      const n = i + 1, armed = this.armed?.n === n, lower = label.toLowerCase(), warning = this.host.optionWarning?.(n, p.options);
+      const tone = n === 1 ? ' primary' : lower.startsWith('no') ? ' danger' : M.isAutoMode(label) || warning || /always|ask again/.test(lower) ? ' caution' : '';
+      const b = el('button', `btn opt${tone}`);
+      add(b, el('span', 'n', String(n)), el('span', '', armed ? `Press ${n} again to switch to auto mode` : label));
+      b.title = label;
+      b.onclick = () => this.press(p, n);
+      const cell = add(el('div', 'cell'), b);
+      if (warning) cell.append(el('small', 'warn', warning));
+      grid.append(cell);
+    });
+    c.append(grid, el('small', 'hint', `1–${p.options.length} pick · Esc No · Ctrl+Enter Yes, while the message box is empty`));
+    return c;
+  }
   drawAsk() {
     const m = this.meta, q = this.live && this.data.items.findLast((i) => i.questions?.length && i.result === undefined);
     if (q && !this.answered.has(q.id)) { if (this.ask.dataset.q !== q.id) { this.ask.dataset.q = q.id; this.question(q, []); } return; }
     delete this.ask.dataset.q;
     this.ask.replaceChildren();
     if (m.state !== 'blocked') return;
+    const p = this.permission();
+    if (p) { this.ask.append(this.approvalCard(p)); return; }
     const c = el('div', 'card2 wait'), b = (t, f, cls = 'btn') => { const x = el('button', cls, t); x.onclick = f; return x; };
     add(c, app.icon('hand', 14), el('span', 't', m.record?.msg || 'Waiting for you'), ...(m.permission ? [b('Deny', () => this.host.answerPermission(false)), b('Allow', () => this.host.answerPermission(true), 'btn primary')] : [b('Answer in Terminal', () => this.host.showTerminal())]));
     this.ask.append(c);

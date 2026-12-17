@@ -108,6 +108,26 @@
     if (i < 0) return null;
     return { zur: words[i].slice(1), text: words.filter((_, j) => j !== i).join(' ').replace(/  /g, ' ').trim() };
   }
-  root.ChatModel = { chatLine, newChat, read, rebuild, turns, userNotes, steps, summary, counts, duration, zurTag };
+  const isAutoMode = (label) => /auto mode/i.test(label || '');
+  /** Option 1 says Yes, not "always", "don't ask again" or auto mode. */
+  const plainYes = (labels) => { const l = (labels[0] || '').toLowerCase().replace(/’/g, "'"); return l.startsWith('yes') && !/auto mode|always|don't ask again/.test(l); };
+  /** A key in the message box while a permission prompt's menu is up: an option's number, 'no', or null (the
+   *  key is the box's). Only while the box is empty, so what you type is never an answer; plain Enter never
+   *  approves, Ctrl/Cmd+Enter only a plain Yes. */
+  function approvalKey(e, draftEmpty, labels) {
+    if (!draftEmpty || !labels?.length || e.altKey || e.isComposing) return null;
+    const cmd = e.ctrlKey || e.metaKey;
+    if (e.key === 'Escape') return cmd || e.shiftKey ? null : 'no';
+    if (e.key === 'Enter') return cmd && !e.shiftKey && plainYes(labels) ? 1 : null;
+    const n = /^[1-9]$/.test(e.key) && !cmd ? Number(e.key) : 0;
+    return n && n <= labels.length ? n : null;
+  }
+  /** A press of option `n`: auto mode takes a second press within 4 s. Returns { answer } or { armed }. */
+  function pressOption(armed, n, labels, now = Date.now()) {
+    if (!isAutoMode(labels[n - 1])) return { answer: n };
+    if (armed && armed.n === n && now < armed.until) return { answer: n };
+    return { armed: { n, until: now + 4000 } };
+  }
+  root.ChatModel = { chatLine, newChat, read, rebuild, turns, userNotes, steps, summary, counts, duration, zurTag, approvalKey, pressOption, isAutoMode };
   if (typeof module !== 'undefined') module.exports = root.ChatModel;
 })(globalThis);
