@@ -128,6 +128,15 @@
     if (armed && armed.n === n && now < armed.until) return { answer: n };
     return { armed: { n, until: now + 4000 } };
   }
-  root.ChatModel = { chatLine, newChat, read, rebuild, turns, userNotes, steps, summary, counts, duration, zurTag, approvalKey, pressOption, isAutoMode };
+    /** The composer's attachments with what a pick, drop or paste gave back (`{path, name, size, thumb}` or `{name, error}`),
+   * at most 10 files in a message: more come back as errors. */
+  function attachAdd(items, got) {
+    let room = 10 - items.filter((i) => i.path).length;
+    return [...items, ...got.map((g) => (g.path && room-- <= 0 ? { name: g.name, error: `${g.name}: at most 10 files in a message` } : g))];
+  }
+  /** What goes to the agent: `@path` of each attached file, then the text, as the Mac's submit. */
+  const attachText = (items, text) => [...items.filter((i) => i.path).map((i) => `@${i.path}`), text.trim()].filter(Boolean).join(' ');
+  const fileSize = (n) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`);
+  root.ChatModel = { chatLine, newChat, read, rebuild, turns, userNotes, steps, summary, counts, duration, zurTag, approvalKey, pressOption, isAutoMode, attachAdd, attachText, fileSize };
   if (typeof module !== 'undefined') module.exports = root.ChatModel;
 })(globalThis);

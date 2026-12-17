@@ -50,6 +50,9 @@ and put its `box` in the page. The host:
   prompt `prompt` only. `optionWarning` puts a warning under an option (Codex's "always"). Without them, Deny and
   Allow; plain Enter never approves.
 - optionally `faces()`: more Zur names whose notes in the chat show their face (`zurFace`), as on the Mac `chatFaces`
+- optionally `attach`: `pick()`, `paths(files)` and `clipboard()`, each resolving to `[{ path, name, size, thumb }]` or `[{ name, error }]`,
+  and `remote`, the host files are copied to (or null). With it the composer has a + menu, takes pasted and dropped files and
+  sends each as `@path` before the text
 
 The page defines the colors and fonts (`--ink`, `--soft`, `--accent`, `--i3`, `--i6`, `--i10`, `--i50`, `--mono`),
 `.btn`, `.spinner` and the `spin`, `pulse` and `shimmer` animations. `composer`, `controls` and `footer` are

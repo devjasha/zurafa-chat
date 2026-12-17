@@ -91,16 +91,84 @@ function controls(agent, settings, change, pickAgent) {
 
 /** The message box: Return sends, Shift+Return starts a new line. `send` answers whether it went.
  * `zurs()`: the Zurs it may tag; typing "@" lists them above the text, and a pick completes the word.
- * `face(name)`: a Zur's pixel avatar, which perches on the box's top edge while the text tags it. */
-function composer(send, zurs = () => [], face = null) {
+ * `face(name)`: a Zur's pixel avatar, which perches on the box's top edge while the text tags it.
+ * `attach`: the host's way to attach files (`pick()`, `paths(files)`, `clipboard()`, `remote`: the host they're copied to);
+ * with it the box has a + menu, takes pasted and dropped files, and sends each as `@path` before the text. */
+function composer(send, zurs = () => [], face = null, attach = null) {
   const form = el('form', 'composer'), text = el('textarea'), row = el('div', 'chips'), chips = el('div'), go = el('button', 'send'), tags = el('div', 'zurtags');
   text.placeholder = 'Ask, build, / for commands, @ for references…';
   text.setAttribute('aria-label', 'Message the agent');
   go.setAttribute('aria-label', 'Send'); go.title = 'Send (Enter; Shift+Enter for a new line)';
   go.append(app.icon('up', 14, 2));
   go.disabled = true;
+  // Attachments: done (`path`), failed (`error`) or still copying (`copying`); Send waits for the copies.
+  let items = [], busy = 0;
+  const strip = el('div', 'strip');
+  const where = () => (attach.remote ? `Copying to ${attach.remote}…` : 'Attaching…');
+  const drawStrip = () => {
+    strip.replaceChildren(...items.map((i) => {
+      const x = el('button', 'unattach'); x.type = 'button'; x.title = `Remove ${i.name || 'this'}`; x.setAttribute('aria-label', x.title); x.append(app.icon('x', 8, 2));
+      x.onclick = () => { items = items.filter((j) => j !== i); drawStrip(); text.focus(); };
+      if (i.copying) return add(el('span', 'file'), el('span', 'ring'), el('b', '', i.name), el('small', '', where()));
+      if (i.error) return add(el('span', 'file err'), app.icon('warn', 12), el('span', '', i.error), x);
+      if (i.thumb) { const t = el('span', 'thumb'), img = el('img'); img.src = i.thumb; img.alt = i.name; t.title = i.name; return add(t, img, x); }
+      const f = add(el('span', 'file'), app.icon('file', 13), el('b', '', i.name), el('small', '', M.fileSize(i.size)), x); f.title = i.path; return f;
+    }));
+    strip.hidden = !items.length;
+    size();
+  };
+  /** Shows `names` copying until `job` gives the files back (a pick names none: it shows them when done). */
+  const take = async (job, names = []) => {
+    const copying = names.map((name) => ({ name, copying: true }));
+    items = [...items, ...copying];
+    busy++; drawStrip();
+    let got;
+    try { got = await job; } catch (e) { got = [{ error: e.message }]; }
+    busy--;
+    items = M.attachAdd(items.filter((i) => !copying.includes(i)), got || []);
+    drawStrip();
+  };
+  if (attach) {
+    const pick = () => take(attach.pick()), paste = () => take(attach.clipboard(), ['Pasted image']);
+    const plus = el('button', 'chip attachbtn'); plus.type = 'button'; plus.title = 'Attach'; plus.setAttribute('aria-label', 'Attach'); plus.append(app.icon('plus', 13, 2));
+    plus.onclick = () => app.pop(plus, add(el('div'),
+      app.popRow({ name: 'file', title: 'Upload file', detail: attach.remote ? `Files or images, copied to ${attach.remote}` : 'Files or images', trailing: 'Ctrl+U', click: pick }),
+      app.popRow({ name: 'image', title: 'Paste image', detail: 'The image on the clipboard', trailing: 'Ctrl+V', click: paste })), { up: true, width: 300 });
+    row.append(plus);
+    text.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'u') { e.preventDefault(); pick(); } });
+    // Files copied in Explorer come with paths; a screenshot is an image alone, read by the app from the clipboard.
+    text.onpaste = (e) => {
+      const files = [...(e.clipboardData?.files || [])];
+      if (!files.length && ![...(e.clipboardData?.types || [])].some((t) => t.startsWith('image/'))) return;
+      e.preventDefault();
+      const image = files.length && files.every((f) => f.type.startsWith('image/'));
+      take(attach.paths(files).then((got) => (got.length || !image ? got : attach.clipboard())), files.length ? files.map((f) => f.name) : ['Pasted image']);
+    };
+  }
   row.append(chips, el('span', 'grow'), go);
-  form.append(tags, text, row);
+  form.append(tags, strip, text, row);
+  /** Lets files dropped anywhere on `box` attach, with an overlay while they're dragged over it. */
+  const dropOn = (box) => {
+    if (!attach) return;
+    const over = el('div', 'dropover');
+    const files = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+    box.addEventListener('dragover', (e) => {
+      if (!files(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      if (over.isConnected) return;
+      over.replaceChildren(add(el('div'), el('b', '', attach.remote ? `Drop to copy to ${attach.remote}` : 'Drop to attach'), el('small', '', 'up to 10 files, 11 MB each')));
+      box.append(over);
+    });
+    box.addEventListener('dragleave', (e) => { if (!box.contains(e.relatedTarget)) over.remove(); });
+    box.addEventListener('drop', (e) => {
+      over.remove();
+      if (!files(e)) return;
+      e.preventDefault();
+      const dropped = [...e.dataTransfer.files];
+      take(attach.paths(dropped), dropped.map((f) => f.name));
+    });
+  };
   const suggest = () => {
     const word = /(?:^|\s)@(\S*)$/.exec(text.value)?.[1];
     const names = word === undefined ? [] : zurs().filter((z) => z.startsWith(word)).sort();
@@ -122,19 +190,20 @@ function composer(send, zurs = () => [], face = null) {
     perched = name ? add(el('div', 'perch'), face(name)) : null;
     if (perched) { perched.dataset.zur = name; perched.title = name; form.append(perched); }
   };
-  const size = () => { go.disabled = !text.value.trim(); text.style.height = 'auto'; text.style.height = `${text.scrollHeight}px`; suggest(); };
+  const size = () => { go.disabled = busy > 0 || !M.attachText(items, text.value); text.style.height = 'auto'; text.style.height = `${text.scrollHeight}px`; suggest(); };
   text.oninput = size;
   text.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } };
   form.onsubmit = async (e) => {
     e.preventDefault();
-    const t = text.value.trim();
-    if (!t || form.busy) return;
+    const t = M.attachText(items, text.value);
+    if (!t || form.busy || busy) return;
     form.busy = go.disabled = true;
-    if (await send(t)) text.value = '';
+    if (await send(t)) { text.value = ''; items = []; drawStrip(); }
     form.busy = false;
     size();
   };
-  return { form, text, setChips: (c) => chips.replaceChildren(c) };
+  drawStrip();
+  return { form, text, setChips: (c) => chips.replaceChildren(c), dropOn };
 }
 async function footer(box, path, { live, usage = {}, extra } = {}) {
   const part = (...kids) => add(el('span'), ...kids);
@@ -168,7 +237,7 @@ class Chat {
       if (this.data.statusOnly) { this.data.items.push({ id: `sent-${Date.now()}`, kind: 'user', text: t, ok: true }); }
       this.draw(true);
       return true;
-    }, () => (this.host.joinZur && this.host.zurs?.()) || [], this.host.zurFace);
+    }, () => (this.host.joinZur && this.host.zurs?.()) || [], this.host.zurFace, this.host.attach);
     // Ctrl/Cmd+Shift+Y in the chat: the keyboard to the approval card. The message box itself never answers.
     this.box.addEventListener('keydown', (e) => {
       if (!((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'y')) return;
@@ -186,6 +255,7 @@ class Chat {
       this.drawAsk();
     });
     this.box.append(this.log, add(el('div', 'col760'), this.ask, this.input.form, this.under));
+    this.input.dropOn(this.box);
     this.box.lastChild.style.paddingBottom = '10px';
     this.read();
     this.clock = setInterval(() => this.tick(), 1000);

@@ -105,3 +105,16 @@ test('auto mode takes a second press within 4 s', () => {
   assert.ok(M.pressOption(a.armed, 1, labels, 5000).armed, 'too late');
   assert.deepEqual(M.pressOption(a.armed, 2, labels, 1000), { answer: 2 });
 });
+
+test('attachments: at most 10 files a message, each sent as @path before the text', () => {
+  const f = (n) => ({ path: `/tmp/zurafa-paste-${n}.png`, name: `${n}.png`, size: 2048 });
+  let items = M.attachAdd([], [f(1), { name: 'big.mov', error: 'big.mov is over 11 MB, too large to attach' }]);
+  assert.equal(items.length, 2);
+  items = M.attachAdd(items, Array.from({ length: 10 }, (_, i) => f(i + 2)));
+  assert.deepEqual(items.filter((i) => i.path).length, 10);
+  assert.equal(items.at(-1).error, '11.png: at most 10 files in a message');
+  assert.equal(M.attachText([f(1), { error: 'x' }, f(2)], ' look '), '@/tmp/zurafa-paste-1.png @/tmp/zurafa-paste-2.png look');
+  assert.equal(M.attachText([f(1)], '  '), '@/tmp/zurafa-paste-1.png', 'attachments alone can be sent');
+  assert.equal(M.attachText([{ error: 'x' }], ''), '');
+  assert.deepEqual([M.fileSize(100), M.fileSize(2.1 * 1024 * 1024)], ['1 KB', '2.1 MB']);
+});
