@@ -25,6 +25,7 @@ public struct ChatView: View {
     @FocusState private var cardFocus: Bool
     /// Whether new lines scroll the chat: true until the reader scrolls up, again once they are back at the bottom.
     @State private var pinned = true
+    @State private var scrolled = false
     /// How many of the newest turns are laid out; a tab switch builds a new chat, so a long one stays cheap to open.
     @State private var shown = ChatView.page
     static let page = 30
@@ -53,7 +54,7 @@ public struct ChatView: View {
                          TurnView(turn: turn, agent: m, live: live && i == turns.count - 1, last: i == turns.count - 1)
                      },
                      earlier: turns.count > shown || feed.hasEarlier ? { earlier(of: turns.count) } : nil,
-                     feed: feed, open: host.open, pinned: $pinned)
+                     feed: feed, open: host.open, pinned: $pinned, scrolled: $scrolled)
                 .overlay {
                     if turns.isEmpty, !live, feed.problem == nil, feed.log.statusOnly {
                         ContentUnavailableView {
@@ -86,6 +87,7 @@ public struct ChatView: View {
             .frame(maxWidth: ChatView.width).frame(maxWidth: .infinity)
             .padding(.bottom, 10)
         }
+        .preference(key: ChatScrolled.self, value: scrolled)
         .onAppear {
             if focused { composing = true }
         }
@@ -109,7 +111,7 @@ public struct ChatView: View {
     }
 
     /// A reading column, as in Monocode: a wide pane centers the chat instead of stretching lines.
-    public static let width: CGFloat = 760
+    public static let width: CGFloat = 880
 
     /// The agent waits on a person: a permission prompt can be answered here; anything else in the terminal.
     @ViewBuilder private func blocked(_ m: ChatAgent) -> some View {
@@ -615,7 +617,7 @@ private struct UserBubble: View {
                 .padding(.horizontal, 12).padding(.vertical, 7)
                 // One line reads as a pill, more as a rounded card.
                 .background(Theme.ink.opacity(0.1), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .frame(maxWidth: 576, alignment: .trailing)
+                .frame(maxWidth: 680, alignment: .trailing)
         }
     }
 }
@@ -1272,5 +1274,11 @@ private struct SuggestionList: View {
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.ink.opacity(0.12)))
         .shadow(color: .black.opacity(0.25), radius: 14, y: 4)
     }
+}
+
+/// Whether a chat has scrolled off its top: a header above it shows its bottom line only then, as in messengers.
+public struct ChatScrolled: PreferenceKey {
+    public static let defaultValue = false
+    public static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 #endif

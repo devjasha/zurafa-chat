@@ -221,7 +221,7 @@ async function footer(box, path, { live, usage = {}, extra } = {}) {
 class Chat {
   constructor(host, key) {
     Object.assign(this, { host, key, data: M.newChat(), open: new Map(), pages: 1, changed: {}, answered: new Set(), box: el('div', 'chat'), log: el('div', 'log'), ask: el('div'), under: el('div', 'under') });
-    this.col = this.log.appendChild(el('div', 'col760'));
+    this.col = this.log.appendChild(el('div', 'col'));
     this.input = composer(async (t) => {
       // "@NAME" of a Zur puts this chat in its crew; the rest goes to the agent.
       const tag = this.host.joinZur && M.zurTag(t, this.host.zurs?.() || []);
@@ -254,7 +254,7 @@ class Chat {
       this.armedPrompt = null;
       this.drawAsk();
     });
-    this.box.append(this.log, add(el('div', 'col760'), this.ask, this.input.form, this.under));
+    this.box.append(this.log, add(el('div', 'col'), this.ask, this.input.form, this.under));
     this.input.dropOn(this.box);
     this.box.lastChild.style.paddingBottom = '10px';
     this.read();

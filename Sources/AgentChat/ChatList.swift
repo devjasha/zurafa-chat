@@ -6,8 +6,9 @@ import SwiftUI
 /// a chat is shown (each tab switch); here each turn's height is measured once per width and kept with its
 /// feed, so showing a chat lays out only the rows on screen. Rows are still SwiftUI (`TurnView`).
 public struct ChatList: NSViewRepresentable {
-    public init(turns: [TurnView], earlier: (() -> Void)?, feed: ChatFeed, open: @escaping (String) -> Void, pinned: Binding<Bool>) {
-        (self.turns, self.earlier, self.feed, self.open, _pinned) = (turns, earlier, feed, open, pinned)
+    public init(turns: [TurnView], earlier: (() -> Void)?, feed: ChatFeed, open: @escaping (String) -> Void, pinned: Binding<Bool>,
+                scrolled: Binding<Bool> = .constant(false)) {
+        (self.turns, self.earlier, self.feed, self.open, _pinned, _scrolled) = (turns, earlier, feed, open, pinned, scrolled)
     }
 
     let turns: [TurnView]
@@ -18,6 +19,8 @@ public struct ChatList: NSViewRepresentable {
     let open: (String) -> Void
     /// Whether new rows scroll the chat: true until the reader scrolls up, again once they are back at the bottom.
     @Binding var pinned: Bool
+    /// Whether the chat has scrolled off its top, so a bar above it can draw its bottom line.
+    @Binding var scrolled: Bool
 
     public func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -139,6 +142,8 @@ public struct ChatList: NSViewRepresentable {
             let pin: Bool? = gap < 40 ? true : clip.origin.y < lastOffset - 0.5 ? false : nil
             lastOffset = clip.origin.y
             if let pin, pin != list.pinned { DispatchQueue.main.async { list.pinned = pin } }
+            let off = clip.origin.y > 0.5 - scroll.contentInsets.top
+            if off != list.scrolled { DispatchQueue.main.async { list.scrolled = off } }
         }
 
         // MARK: Rows
