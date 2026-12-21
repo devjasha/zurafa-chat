@@ -42,6 +42,9 @@
     out.forEach((t, n) => { if (!(live && n === out.length - 1) && t.work.at(-1)?.kind === 'assistant') t.answer = t.work.pop(); });
     return out;
   }
+  /** Whether the chat shows the last turn as live (the Swift ChatLog.liveForChat): while the agent works or waits, and for up to
+   * 2 s after it stopped (`endedAt`, ms) until its answer is read, so the typing bubble stays until the answer takes its place. */
+  const liveForChat = (items, live, endedAt, now = Date.now()) => live || (endedAt > now - 2000 && items.at(-1)?.kind !== 'assistant');
   /** A user message's parts in order, as the Swift package's userNotes: `{ kind: 'note', from, text }` for each note Zurafa
    * typed in from another agent (`<zurafa from="X">TEXT</zurafa>`), `{ kind: 'user', text, images }` for the text around them
    * (without `<pasted_content>` wrappers and screenshot lines), or one `{ kind: 'summary', text }` for a compaction's summary. */
@@ -137,6 +140,6 @@
   /** What goes to the agent: `@path` of each attached file, then the text, as the Mac's submit. */
   const attachText = (items, text) => [...items.filter((i) => i.path).map((i) => `@${i.path}`), text.trim()].filter(Boolean).join(' ');
   const fileSize = (n) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`);
-  root.ChatModel = { chatLine, newChat, read, rebuild, turns, userNotes, steps, summary, counts, duration, zurTag, approvalKey, pressOption, isAutoMode, attachAdd, attachText, fileSize };
+  root.ChatModel = { chatLine, newChat, read, rebuild, turns, liveForChat, userNotes, steps, summary, counts, duration, zurTag, approvalKey, pressOption, isAutoMode, attachAdd, attachText, fileSize };
   if (typeof module !== 'undefined') module.exports = root.ChatModel;
 })(globalThis);

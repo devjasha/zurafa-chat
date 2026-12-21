@@ -31,6 +31,8 @@ public struct ChatView: View {
     static let page = 30
     /// The feed is reading older lines; the button waits for it.
     @State private var paging = false
+    /// When the agent last stopped: its turn stays live until the answer is read, or `ChatLog.hold` passed.
+    @State private var endedAt: Date?
 
     public init(agent: ChatAgent, focused: Bool, host: ChatHost, feed: ChatFeed) {
         (self.agent, self.focused, self.host, self.feed) = (agent, focused, host, feed)
@@ -38,7 +40,8 @@ public struct ChatView: View {
 
     public var body: some View {
         let m = agent, live = m.live
-        let turns = feed.turns(live: live)
+        let held = feed.log.liveForChat(state: live, endedAt: endedAt)
+        let turns = feed.turns(live: held)
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
                 if let problem = feed.problem {
@@ -51,7 +54,7 @@ public struct ChatView: View {
             .padding(.horizontal, 16).padding(.top, feed.problem != nil || (live && turns.isEmpty) ? 16 : 0)
             .frame(maxWidth: ChatView.width).frame(maxWidth: .infinity, alignment: .leading)
             ChatList(turns: Array(turns.enumerated()).suffix(shown).map { i, turn in
-                         TurnView(turn: turn, agent: m, live: live && i == turns.count - 1, last: i == turns.count - 1)
+                         TurnView(turn: turn, agent: m, live: held && i == turns.count - 1, last: i == turns.count - 1)
                      },
                      earlier: turns.count > shown || feed.hasEarlier ? { earlier(of: turns.count) } : nil,
                      feed: feed, open: host.open, pinned: $pinned, scrolled: $scrolled)
@@ -92,6 +95,13 @@ public struct ChatView: View {
             if focused { composing = true }
         }
         .onChange(of: focused) { if focused { composing = true } }
+        .onChange(of: live) { was, now in endedAt = was && !now ? Date() : nil }
+        // Ends the hold of a turn that stopped without an answer (Esc, an error, a last tool call) even if nothing else redraws.
+        .task(id: endedAt) {
+            guard endedAt != nil else { return }
+            try? await Task.sleep(for: .seconds(ChatLog.hold))
+            if !Task.isCancelled { endedAt = nil }
+        }
         .onChange(of: agent.state == .blocked && agent.asksPermission ? agent.permission?.prompt : nil) { promptChanged(to: $1) }
     }
 
@@ -372,6 +382,8 @@ public struct TurnView: View, Equatable {
     private let ink = Theme.ink
     @State private var open: Bool?
     @State private var hover = false
+    /// The typing bubble and the answer that takes its place.
+    @Namespace private var bubble
     @Environment(\.pixelAvatar) private var avatar
     @Environment(\.chatPhoto) private var photo
 
@@ -418,14 +430,14 @@ public struct TurnView: View, Equatable {
             }
             if let answer = turn.answer {
                 // The answer sits in a bubble on the left, the user's on the right; the work between stays bare on its rail.
+                // It grows out of the typing bubble it replaces.
                 ChatMarkdown(text: answer.text, ink: Theme.ink, size: 12.5).equatable()
                     .streamIn(answer.arrived, length: answer.text.count)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14).padding(.vertical, 10)
-                    .background(Theme.ink.opacity(0.045), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.ink.opacity(0.08)))
-                    .flyIn(answer.arrived)
+                    .answerBubble()
+                    .matchedGeometryEffect(id: "answer", in: bubble)
                 HStack(spacing: 8) {
                     Button {
                         NSPasteboard.general.clearContents()
@@ -438,9 +450,21 @@ public struct TurnView: View, Equatable {
                 .foregroundStyle(Theme.ink.opacity(0.4))
                 .opacity(hover || last ? 1 : 0)
             }
+            else if live && agent.state != .blocked {
+                // Where the answer will be, so the chat doesn't jump when it comes. Never while the agent waits on
+                // the user: the approval card stays the last thing.
+                HopDots()
+                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .answerBubble()
+                    .matchedGeometryEffect(id: "answer", in: bubble)
+                    .accessibilityLabel("\(agent.name) is working")
+            }
             let changed = turn.changedFiles
             if !changed.isEmpty { ChangedFiles(files: changed, dir: agent.dir) }
         }
+        // The work folds and the answer takes the bubble's place together, also when only the agent's state changed.
+        .animation(.easeOut(duration: 0.25), value: live)
         .onHover { hover = $0 }
     }
 
@@ -453,6 +477,14 @@ public struct TurnView: View, Equatable {
     }
 }
 
+
+extension View {
+    /// The answer's bubble: a soft fill and hairline in a 16 pt rounded rectangle.
+    fileprivate func answerBubble() -> some View {
+        background(Theme.ink.opacity(0.045), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.ink.opacity(0.08)))
+    }
+}
 
 /// "Claude worked for 1m 56s": the folded work of a turn. While the agent runs, Zurafa's star turns in
 /// place of its glyph and a shimmer runs over its clock; when it answers, the star bursts back into the glyph.

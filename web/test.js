@@ -21,6 +21,21 @@ test('turns fold their work and keep the answer', () => {
   assert.deepEqual([M.duration(400), M.duration(60000), M.duration(116000)], ['1s', '1m', '1m 56s']);
 });
 
+test('a stopped turn stays live until its answer is read or 2 s pass', () => {
+  const i = (kind, id, x) => ({ kind, id, ...x }), items = [i('user', '1'), i('tool', '2', { tool: 'Bash' })], ended = 1000;
+  assert.equal(M.liveForChat(items, false, ended, ended + 1900), true);
+  assert.equal(M.liveForChat(items, false, ended, ended + 2000), false); // Esc, an error, "1 shell still running": lets go
+  assert.equal(M.liveForChat(items, false, undefined), false);
+  assert.equal(M.liveForChat(items, true, undefined), true);
+  items.push(i('assistant', '3', { text: 'Built.' }));
+  assert.equal(M.liveForChat(items, false, ended, ended + 100), false);
+  assert.equal(M.turns(items, false)[0].answer.id, '3');
+  // Two identical replies both show: one as a step, one as the answer.
+  items.push(i('assistant', '4', { text: 'Built.' }));
+  const [t] = M.turns(items, false);
+  assert.deepEqual([t.work.at(-1).id, t.answer.id], ['3', '4']);
+});
+
 test('a Zur tag is taken out of the message', () => {
   assert.deepEqual(M.zurTag('@web fix the login', ['web', 'api']), { zur: 'web', text: 'fix the login' });
   assert.deepEqual(M.zurTag('fix @api the login', ['web', 'api']), { zur: 'api', text: 'fix the login' });

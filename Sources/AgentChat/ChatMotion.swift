@@ -163,15 +163,15 @@ public struct HopDots: View {
 }
 
 /// An agent's message that just came in streams in: its text shows from the top down behind a soft edge,
-/// at about reading speed. Timed from `since`, so a row rebuilt meanwhile carries on where it was.
+/// quickly. Timed from `since`, so a row rebuilt meanwhile carries on where it was.
 public struct StreamIn: ViewModifier {
     let since: Date?
     let length: Int
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var done = false
 
-    /// Long messages take longer, within bounds: about 900 characters a second.
-    static func duration(_ length: Int) -> Double { min(max(Double(length) / 900, 0.6), 2.4) }
+    /// Long messages take longer, within bounds: about 3,000 characters a second, so a long answer is read within a second.
+    static func duration(_ length: Int) -> Double { min(max(Double(length) / 3000, 0.2), 0.7) }
 
     public func body(content: Content) -> some View {
         let duration = Self.duration(length)
@@ -202,7 +202,7 @@ public struct FlyIn: ViewModifier {
     let since: Date?
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var done = false
-    static let duration = 0.45
+    static let duration = 0.25
 
     public func body(content: Content) -> some View {
         if let since, !still, !done, Date().timeIntervalSince(since) < Self.duration {

@@ -93,17 +93,18 @@ function markdown(text) {
 
 /** An agent's message that just came in streams in from the top, as the Mac's StreamIn: timed from its arrival, so a redraw carries on where it was. */
 function stream(md, item) {
-  const secs = Math.min(Math.max((item.text || '').length / 900, 0.6), 2.4), gone = (Date.now() - item.arrived) / 1000;
+  const secs = Math.min(Math.max((item.text || '').length / 3000, 0.2), 0.7), gone = (Date.now() - item.arrived) / 1000;
   if (item.arrived && gone < secs) { md.classList.add('stream'); md.style.animationDuration = `${secs}s`; md.style.animationDelay = `${-gone}s`; }
   return md;
 }
 /** The message holding it flies in, as the Mac's FlyIn. */
 function fly(box, item) {
   const gone = (Date.now() - item.arrived) / 1000;
-  if (item.arrived && gone < 0.45) { box.classList.add('fly'); box.style.animationDelay = `${-gone}s`; }
+  if (item.arrived && gone < 0.25) { box.classList.add('fly'); box.style.animationDelay = `${-gone}s`; }
   return box;
 }
 
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 /** Asks the app for an agent's models (Pi's depend on its logins), again after half a minute. */
 const modelsRead = {};
 function loadModels(agent) {
@@ -298,7 +299,12 @@ class Chat {
       this.armedPrompt = null;
       this.drawAsk();
     });
-    this.box.append(this.log, add(el('div', 'col'), this.ask, this.input.form, this.under));
+    // An answer that came in while the reader was scrolled up: a click goes down to it; reaching the bottom clears it.
+    this.pill = el('button', 'pill', 'New answer ↓');
+    this.pill.hidden = true;
+    this.pill.onclick = () => { this.pill.hidden = true; this.log.scrollTo({ top: this.log.scrollHeight, behavior: still() ? 'auto' : 'smooth' }); };
+    this.log.addEventListener('scroll', () => { if (this.atBottom()) this.pill.hidden = true; });
+    this.box.append(this.log, add(el('div', 'col bottom'), this.pill, this.ask, this.input.form, this.under));
     this.input.dropOn(this.box);
     this.box.lastChild.style.paddingBottom = '10px';
     this.read();
@@ -306,19 +312,30 @@ class Chat {
   }
   get meta() { return this.host.meta(); }
   get live() { return ['working', 'blocked'].includes(this.meta.state); }
-  close() { this.closed = true; clearTimeout(this.poll); clearInterval(this.clock); this.box.remove(); }
+  /** The last turn's live: past the agent's own, until its answer is read (or 2 s), so the typing bubble keeps its place. */
+  get held() { return M.liveForChat(this.data.items, this.live, this.ended); }
+  atBottom() { const log = this.log; return log.scrollHeight - log.scrollTop - log.clientHeight < 40; }
+  close() { this.closed = true; clearTimeout(this.poll); clearTimeout(this.hold); clearInterval(this.clock); this.box.remove(); }
   async read() {
+    clearTimeout(this.poll);
+    if (this.reading) { this.again = true; return; }
+    this.reading = true;
     try {
       const r = await this.host.read(this.data.from);
       if (this.closed) return;
       // What joins a chat already shown arrived live and streams in; the first read, or one starting over, is history.
       for (const i of M.read(this.data, r)) i.arrived = Date.now();
+      if (r.lines.length) this.newAt = Date.now();
       const changed = r.lines.length || this.failed || !this.drawn;
       this.failed = null;
       if (changed) this.draw();
-    } catch (e) { if (this.closed) return; if (this.failed !== e.message) { this.failed = e.message; this.draw(); } }
-    // shortcut: polls each second while the chat shows, as the Mac does for remote panes; have the daemon push lines if this lags.
-    this.poll = setTimeout(() => this.read(), 1000);
+    } catch (e) { if (this.closed) return; if (this.failed !== e.message) { this.failed = e.message; this.draw(); } } finally { this.reading = false; }
+    if (this.closed) return;
+    if (this.again) { this.again = false; this.read(); return; }
+    // shortcut: polls while the chat shows, as the Mac does for remote panes; have the daemon push lines if this lags.
+    // 300 ms while the agent is on it and the window is in front; 1 s otherwise, and once 2 min passed without new lines.
+    const fast = this.held && !document.hidden && document.hasFocus() && Date.now() - (this.newAt || 0) < 120000;
+    this.poll = setTimeout(() => this.read(), fast ? 300 : 1000);
   }
   /** Reads the host's older lines into the chat and shows a page more. */
   async earlier() {
@@ -341,23 +358,58 @@ class Chat {
   /** Redraws when the pane's own state changed. */
   update() {
     const m = this.meta, now = JSON.stringify([m.state, m.record?.msg, m.agentName, m.path, m.permission]);
-    if (this.was !== now) { this.was = now; if (this.drawn) this.draw(); }
+    if (this.was === now) return;
+    this.was = now;
+    if (this.state !== undefined && this.state !== m.state) {
+      // It stopped: the last turn stays live until the answer is read, which happens now, or for 2 s at most.
+      this.ended = this.live ? undefined : Date.now();
+      clearTimeout(this.hold);
+      if (this.ended) this.hold = setTimeout(() => { if (this.drawn) this.draw(); }, 2050);
+      this.newAt = Date.now();
+      this.read();
+    }
+    this.state = m.state;
+    if (this.drawn) this.draw();
   }
   tick() { const t = this.log.querySelector('.clock'); if (t?.start) t.textContent = `${this.meta.agentName} working for ${M.duration(Date.now() - t.start)}`; }
   draw(down) {
-    const log = this.log, end = down || !this.drawn || log.scrollHeight - log.scrollTop - log.clientHeight < 40, at = log.scrollTop;
+    const log = this.log, end = down || !this.drawn || this.atBottom(), at = log.scrollTop;
     this.drawn = true;
-    const turns = M.turns(this.data.items, this.live), from = Math.max(0, turns.length - 30 * this.pages);
+    // The typing bubble and the work above it, as they were: an answer that takes the bubble's place grows out of it.
+    const typing = this.col.querySelector('.answer.typing'), was = typing && { id: typing.dataset.turn, height: typing.offsetHeight, work: typing.parentNode.querySelector(':scope > .work') };
+    const turns = M.turns(this.data.items, this.held), from = Math.max(0, turns.length - 30 * this.pages);
     const more = (from > 0 || this.host.hasEarlier?.()) && el('button', 'btn', 'Show earlier messages');
     if (more) more.onclick = () => (from > 0 ? this.page() : this.earlier());
     this.col.replaceChildren();
     add(this.col, more, ...turns.slice(from).map((t, i) => this.turn(t, from + i === turns.length - 1)));
     if (!turns.length) this.col.append(this.empty());
     if (end) log.scrollTop = log.scrollHeight; else log.scrollTop = at;
+    const answer = turns.at(-1)?.answer;
+    if (answer?.arrived && answer.id !== this.lastAnswer && !end) this.pill.hidden = false;
+    this.lastAnswer = answer?.id;
+    if (was) this.morph(was, end);
     this.drawAsk();
     this.drawUnder();
     const s = { ...this.data.settings, ...this.changed };
     this.input.setChips(controls(this.meta.agent, s, this.meta.agent === 'claude' ? (c) => this.change(c) : null));
+  }
+  /** The answer that took the typing bubble's place grows from its height to its own (FLIP), while the work above folds
+   * away; a chat at the bottom keeps its bottom still. Web animations leave no height behind, even when cut short. */
+  morph(was, end) {
+    const a = [...this.col.querySelectorAll('.answer')].find((x) => x.dataset.turn === was.id);
+    if (!a || a.classList.contains('typing') || still()) return;
+    a.classList.remove('fly');
+    a.animate([{ height: `${was.height}px`, overflow: 'hidden' }, { height: `${a.offsetHeight}px`, overflow: 'hidden' }], { duration: 250, easing: 'ease-out' });
+    const fold = a.parentNode.querySelector(':scope > .fold');
+    if (was.work && fold && !a.parentNode.querySelector(':scope > .work')) {
+      was.work.inert = true;
+      fold.after(was.work);
+      was.work.animate([{ height: `${was.work.offsetHeight}px`, opacity: 1, overflow: 'hidden' }, { height: '0px', opacity: 0, overflow: 'hidden' }], { duration: 250, easing: 'ease-out' }).onfinish = () => was.work.remove();
+    }
+    if (!end) return;
+    const until = performance.now() + 260, log = this.log;
+    const hold = () => { log.scrollTop = log.scrollHeight; if (performance.now() < until) requestAnimationFrame(hold); };
+    hold();
   }
   async change(c) {
     const before = this.changed;
@@ -377,7 +429,7 @@ class Chat {
   }
   toggle(id, fallback) { this.open.set(id, !(this.open.get(id) ?? fallback)); this.draw(); }
   turn(t, last) {
-    const m = this.meta, live = last && this.live, box = el('div', 'turn');
+    const m = this.meta, live = last && this.held, box = el('div', 'turn');
     if (t.notes) box.append(...t.notes.map((n, i) => this.user(n, `n:${t.id}:${i}`, t.user?.at)));
     const time = (x) => (x ? Date.parse(x) : NaN), start = time(t.user?.at || t.work[0]?.at);
     if (live || t.work.length) {
@@ -403,7 +455,14 @@ class Chat {
       a.append(stream(markdown(t.answer.text || ''), t.answer));
       fly(a, t.answer);
       add(foot, app.tool('copy', 'Copy the answer', () => app.copy(t.answer.text || ''), 11), at && el('span', '', new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })));
+      a.dataset.turn = t.id;
       box.append(a, foot);
+    } else if (live && m.state !== 'blocked') {
+      // Where the answer will be: it takes this bubble's place. Never while the agent waits on you: the card stays last.
+      const dots = add(el('div', 'answer typing'), el('i'), el('i'), el('i'));
+      dots.dataset.turn = t.id;
+      dots.setAttribute('aria-label', `${m.agentName} is working`);
+      box.append(dots);
     }
     const files = new Map();
     for (const i of t.work) if (i.ok) for (const e of i.edits || []) { const c = M.counts([e]), f = files.get(e.path) || { added: 0, removed: 0 }; files.set(e.path, { added: f.added + c.added, removed: f.removed + c.removed }); }

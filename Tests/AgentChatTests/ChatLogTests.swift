@@ -19,6 +19,33 @@ final class ChatLogTests: XCTestCase {
         XCTAssertEqual(log.items[2].text, "**Fixed.**")
     }
 
+    func testAStoppedTurnStaysLiveUntilItsAnswerIsReadOrTwoSecondsPass() {
+        var log = ChatLog()
+        log.add([#"{"kind":"user","id":"u1","text":"go"}"#, #"{"kind":"tool","id":"t1","tool":"Bash","input":"make"}"#].map { Data($0.utf8) })
+        let ended = Date()
+        // Done, the answer not read yet: still live, so the typing bubble holds its place.
+        XCTAssertTrue(log.liveForChat(state: false, endedAt: ended, now: ended.addingTimeInterval(0.5)))
+        XCTAssertNil(log.turns(live: true)[0].answer)
+        // A turn that ends on a tool call, Esc or "1 shell still running" lets go within 2 s, with no new lines.
+        XCTAssertTrue(log.liveForChat(state: false, endedAt: ended, now: ended.addingTimeInterval(1.9)))
+        XCTAssertFalse(log.liveForChat(state: false, endedAt: ended, now: ended.addingTimeInterval(2)))
+        XCTAssertFalse(log.liveForChat(state: false, endedAt: nil))
+        XCTAssertTrue(log.liveForChat(state: true, endedAt: nil))
+        // The answer comes in: not live, and it is split out of the work as the answer.
+        log.add(Data(#"{"kind":"assistant","id":"a1","text":"Built."}"#.utf8))
+        XCTAssertFalse(log.liveForChat(state: false, endedAt: ended, now: ended.addingTimeInterval(0.6)))
+        XCTAssertEqual(log.turns(live: false)[0].answer?.id, "a1")
+    }
+
+    func testTwoIdenticalRepliesBothShow() {
+        var log = ChatLog()
+        log.add([#"{"kind":"user","id":"u1","text":"ping"}"#, #"{"kind":"assistant","id":"a1","text":"pong"}"#,
+                 #"{"kind":"assistant","id":"a2","text":"pong"}"#].map { Data($0.utf8) })
+        let turn = log.turns(live: false)[0]
+        XCTAssertEqual(turn.work.map(\.id), ["a1"])
+        XCTAssertEqual(turn.answer?.id, "a2")
+    }
+
     func testHistoryLandsStillAndLaterLinesArriveLive() {
         var log = ChatLog()
         log.add([#"{"kind":"user","id":"u1","text":"hi"}"#, #"{"kind":"assistant","id":"a1","text":"old"}"#].map { Data($0.utf8) })

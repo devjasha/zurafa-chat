@@ -341,6 +341,14 @@ public struct ChatLog {
         }
         return out
     }
+
+    /// Whether the chat shows the last turn as live: while the agent works or waits, and for up to `hold` seconds after it
+    /// stopped (`endedAt`) until its answer is read, so the typing bubble stays until the answer takes its place.
+    public func liveForChat(state live: Bool, endedAt: Date?, now: Date = Date()) -> Bool {
+        live || (endedAt.map { now.timeIntervalSince($0) < Self.hold } ?? false) && items.last?.kind != .assistant
+    }
+    /// How long a turn that stopped without an answer (Esc, an error, a last tool call) stays live.
+    public static let hold: TimeInterval = 2
 }
 
 /// Fractions from 0 to 1; nil when the agent doesn't say.
