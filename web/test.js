@@ -118,3 +118,55 @@ test('attachments: at most 10 files a message, each sent as @path before the tex
   assert.equal(M.attachText([{ error: 'x' }], ''), '');
   assert.deepEqual([M.fileSize(100), M.fileSize(2.1 * 1024 * 1024)], ['1 KB', '2.1 MB']);
 });
+
+// Just enough of a DOM for markdown(): elements with children, text, style and attributes.
+class Fake {
+  constructor(tag) { Object.assign(this, { tagName: tag.toUpperCase(), className: '', kids: [], style: {}, dataset: {} }); }
+  append(...k) { this.kids.push(...k); }
+  get lastChild() { return this.kids.at(-1); }
+  set textContent(t) { this.kids = [String(t)]; }
+  get textContent() { return this.kids.map((k) => (typeof k === 'string' ? k : k.textContent)).join(''); }
+  all(tag) { return this.kids.flatMap((k) => (typeof k === 'string' ? [] : [...(k.tagName === tag ? [k] : []), ...k.all(tag)])); }
+}
+globalThis.document = { createElement: (tag) => new Fake(tag) };
+globalThis.ChatModel = M;
+require('./chat.js');
+const md = (text) => globalThis.ZurafaChat.markdown(text);
+
+test('markdown tables: aligned columns, escaped pipes, Mac rules for where a table is', () => {
+  const t = md('| a | b | c |\n|:--|:-:|--:|\n| x \\| y | 2 | 3 | extra |\n| 4 | 5 | 6 |\nafter | text');
+  assert.deepEqual(t.all('TH').map((h) => [h.textContent, h.style.textAlign]), [['a', 'left'], ['b', 'center'], ['c', 'right']]);
+  assert.deepEqual(t.all('TR')[1].all('TD').map((d) => d.textContent), ['x | y', '2', '3'], 'extra cells dropped');
+  assert.equal(t.all('TR').length, 3);
+  assert.equal(t.all('P')[0].textContent, 'after | text', 'the table ends at a line without a leading |');
+  const r = md('use a | b here\n---');
+  assert.deepEqual([r.all('TABLE').length, r.all('P').length, r.all('HR').length], [0, 1, 1]);
+  assert.equal(md('| a |\n---\n| b |').all('TABLE').length, 0, 'the separator needs a |');
+  const big = md(`| n |\n|---|\n${'| 1 |\n'.repeat(620)}`);
+  assert.equal(big.all('TR').length, 501);
+  assert.equal(big.all('P')[0].textContent, '… 120 more rows');
+});
+
+test('markdown lists, inline styles and links', () => {
+  const l = md('1. one\n2. two\n   - sub\n3. three');
+  assert.deepEqual([l.all('OL').length, l.all('OL')[0].kids.length, l.all('OL')[0].kids[1].all('UL').length], [1, 3, 1], 'three after the nested list is the third item');
+  assert.equal(md('Then:\n\n3. three').all('OL')[0].start, 3, 'a list keeps its first number');
+  assert.equal(md('- [x] done\n- [ ] not').all('SPAN').map((s) => s.className).join(), 'box on,box');
+  assert.equal(md('~~x~~').all('S').length, 1);
+  assert.equal(md('*x*').all('I').length, 1);
+  assert.equal(md('a*b*c').all('I').length, 0);
+  assert.equal(md('```js\nlet a\n```').all('PRE')[0].dataset.lang, 'js');
+  assert.equal(md('# Big').all('H3')[0].className, 'h1');
+  const a = md('see https://x.org/a. and [doc](https://y.org)').all('A');
+  assert.deepEqual(a.map((e) => e.title), ['https://x.org/a', 'https://y.org']);
+  const x = md('<img src=x onerror=alert(1)> [x](javascript:alert(1))');
+  assert.deepEqual([x.all('IMG').length, x.all('A').length], [0, 0]);
+  assert.equal(x.textContent, '<img src=x onerror=alert(1)> [x](javascript:alert(1))');
+});
+
+test('markdown: long lines render fast', () => {
+  for (const s of ['['.repeat(20000), ' '.repeat(20000), '['.repeat(3999), `| a |\n${' '.repeat(50000)}|`, `| a |\n|${' '.repeat(3990)}`, '*a'.repeat(1999), `- ${'['.repeat(3990)}`]) {
+    const t0 = performance.now(); md(s);
+    assert.ok(performance.now() - t0 < 50, `${JSON.stringify(s.slice(0, 8))}… x${s.length}: ${performance.now() - t0} ms`);
+  }
+});

@@ -14,35 +14,79 @@ const Catalog = {
 };
 const cap = (s) => s && s[0].toUpperCase() + s.slice(1);
 
-/** Markdown as elements: headings, lists, code, bold and web links. */
+/** Markdown as elements, by the Mac's MarkdownBlock.parse: headings, rules, pipe tables, quotes, nested lists, code
+ * fences, and inline code, bold, italic, strike and web links. Web only: column alignment, "\|" in cells, task boxes;
+ * a paragraph's lines break where the Mac joins them. */
 function markdown(text) {
   const out = el('div', 'md'), lines = text.split('\n');
   const inline = (into, s) => {
-    const re = /`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s)<>\]]+)/g;
+    if (s.length > 4000) return into.append(s); // A very long line stays text: no pattern runs over it.
+    // A link's text holds no "[" and is at most 300 long, so a line of "[" isn't quadratic.
+    const re = /`([^`]+)`|\*\*([^*]+)\*\*|~~([^~]+)~~|(?<![\w*])\*([^*\s][^*]*)\*(?!\w)|(?<!\w)_([^_\s][^_]*)_(?!\w)|\[([^\]\[\n]{1,300})\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s)<>\]]+)/g;
     let at = 0;
     for (let m; (m = re.exec(s));) {
-      into.append(s.slice(at, m.index));
-      at = re.lastIndex;
-      const e = m[1] ? el('code', '', m[1]) : m[2] ? el('b', '', m[2]) : el('a', '', m[3] || m[5]);
-      if (e.tagName === 'A') { const url = m[4] || m[5]; e.href = '#'; e.title = url; e.onclick = (x) => { x.preventDefault(); app.open(url); }; }
-      into.append(e);
+      let e;
+      if (m[1]) e = el('code', '', m[1]);
+      else if (m[2]) { e = el('b'); inline(e, m[2]); }
+      else if (m[3]) { e = el('s'); inline(e, m[3]); }
+      else if (m[4] || m[5]) { e = el('i'); inline(e, m[4] || m[5]); }
+      else {
+        const url = m[7] || m[8].replace(/[.,:;!?'"]+$/, ''); // A bare link ends before the sentence's punctuation.
+        if (m[8]) re.lastIndex = m.index + url.length;
+        e = el('a', '', m[6] || url); e.href = '#'; e.title = url; e.onclick = (x) => { x.preventDefault(); app.open(url); };
+      }
+      into.append(s.slice(at, m.index), e); at = re.lastIndex;
     }
     into.append(s.slice(at));
   };
-  let list = null, para = null;
+  const cells = (r) => r.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
+  // As the Mac: a separator starts with "|" and holds only "|-: ".
+  const isSep = (r) => { const t = (r || '').trim(); return t.length <= 1000 && /^\|[|\-: ]*$/.test(t) && t.includes('-'); };
+  let para = null;
   for (let i = 0; i < lines.length; i++) {
-    const l = lines[i], item = /^\s*(?:([-*+])|\d+[.)])\s+(.*)/.exec(l), head = /^#{1,6}\s+(.*)/.exec(l);
-    if (l.trimStart().startsWith('```')) {
+    const l = lines[i], t = l.trim();
+    const fence = l.length <= 4000 && /^(```|~~~)\s*(\S*)/.exec(t);
+    if (l.length > 4000) { out.append(el('p', '', l)); para = null; }
+    else if (fence) {
       const code = [];
-      while (++i < lines.length && !lines[i].trimStart().startsWith('```')) code.push(lines[i]);
-      out.append(el('pre', '', code.join('\n'))); list = para = null;
-    } else if (head) { const h = el('h4'); inline(h, head[1]); out.append(h); list = para = null; }
-    else if (item) {
-      const tag = item[1] ? 'UL' : 'OL';
-      if (list?.tagName !== tag) out.append(list = el(tag));
-      const li = el('li'); inline(li, item[2]); list.append(li); para = null;
-    } else if (!l.trim()) list = para = null;
-    else if (para) { para.append(el('br')); inline(para, l); } else { out.append(para = el('p')); inline(para, l); list = null; }
+      while (++i < lines.length && !lines[i].trim().startsWith(fence[1])) code.push(lines[i]);
+      const pre = el('pre'); if (fence[2]) pre.dataset.lang = fence[2]; pre.append(el('code', '', code.join('\n'))); out.append(pre); para = null;
+    } else if (!t) para = null;
+    else if (/^#{1,6}\s/.test(t)) { const n = t.match(/^#+/)[0].length, h = el(`h${Math.min(n + 2, 6)}`, `h${n}`); inline(h, t.slice(n).trim()); out.append(h); para = null; }
+    else if (/^([-*_])\1{2,}$/.test(t.replace(/\s/g, ''))) { out.append(el('hr')); para = null; }
+    else if (t.startsWith('|') && isSep(lines[i + 1])) {
+      // As the Mac: every row starts with "|", and the table ends at the first line that doesn't.
+      const head = cells(t).slice(0, 50), align = cells(lines[i + 1]).map((c) => (c.startsWith(':') && c.endsWith(':') ? 'center' : c.endsWith(':') ? 'right' : c.startsWith(':') ? 'left' : ''));
+      const td = (tag, c, k) => { const e = el(tag); e.style.textAlign = align[k] || ''; inline(e, c); return e; };
+      const body = el('tbody'); let rows = 0;
+      for (i++; i + 1 < lines.length && lines[i + 1].trim().startsWith('|'); i++, rows++) {
+        if (rows < 500) body.append(add(el('tr'), ...cells(lines[i + 1]).slice(0, head.length).map((c, k) => td('td', c, k))));
+      }
+      out.append(add(el('div', 'table'), add(el('table'), add(el('thead'), add(el('tr'), ...head.map((c, k) => td('th', c, k)))), body)));
+      if (rows > 500) out.append(el('p', 'more', `… ${rows - 500} more rows`));
+      para = null;
+    } else if (t.startsWith('>')) {
+      const q = [t.replace(/^>\s?/, '')]; while (i + 1 < lines.length && lines[i + 1].trim().startsWith('>')) q.push(lines[++i].trim().replace(/^>\s?/, ''));
+      const bq = el('blockquote'); inline(bq, q.join(' ')); out.append(bq); para = null;
+    } else if (/^\s*(?:[-*+]|\d+[.)])\s+/.test(l)) {
+      // Nested by indent (2 spaces a level), numbered lists keep their start, "- [ ]" / "- [x]" get boxes.
+      const stack = [];
+      for (; i < lines.length; i++) {
+        const m = lines[i].length <= 4000 && /^(\s*)(?:([-*+])|(\d+)[.)])\s+(.*)/.exec(lines[i]);
+        if (!m) { if (/^\s+\S/.test(lines[i]) && lines[i].length <= 4000) { const li = stack.at(-1).list.lastChild; li.append(' '); inline(li, lines[i].trim()); continue; } i--; break; }
+        const depth = Math.floor(m[1].replace(/\t/g, '  ').length / 2), tag = m[2] ? 'UL' : 'OL';
+        while (stack.length && stack.at(-1).depth > depth) stack.pop();
+        if (!stack.length || stack.at(-1).depth < depth || stack.at(-1).list.tagName !== tag) {
+          if (stack.length && stack.at(-1).depth === depth) stack.pop();
+          const list = el(tag); if (tag === 'OL' && m[3] !== '1') list.start = +m[3];
+          (stack.length ? stack.at(-1).list.lastChild || out : out).append(list); stack.push({ depth, list });
+        }
+        const li = el('li'), task = /^\[([ xX])\]\s+(.*)/.exec(m[4]);
+        if (task) { li.className = 'task'; li.append(el('span', `box${task[1] === ' ' ? '' : ' on'}`, task[1] === ' ' ? '' : '✓')); inline(li, task[2]); } else inline(li, m[4]);
+        stack.at(-1).list.append(li);
+      }
+      para = null;
+    } else if (para) { para.append(el('br')); inline(para, t); } else { out.append(para = el('p')); inline(para, t); }
   }
   return out;
 }

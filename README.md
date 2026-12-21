@@ -58,6 +58,12 @@ The page defines the colors and fonts (`--ink`, `--soft`, `--accent`, `--i3`, `-
 `.btn`, `.spinner` and the `spin`, `pulse` and `shimmer` animations. `composer`, `controls` and `footer` are
 exported for a new-chat screen. Zurafa's connection is `apps/windows/renderer.js` (`chatHost`).
 
+Messages render with `markdown()` in `web/chat.js`, which follows the Mac's `MarkdownBlock.parse`: a table's every
+line starts with `|`, its separator holds only `|-: `, and it ends at the first line that doesn't start with `|`.
+Where the web differs: a paragraph's lines break where the Mac joins them with a space; column alignment, `\|` in a
+cell and `- [ ]`/`- [x]` boxes are web only; a table shows its first 500 rows, then "… N more rows"; a line over
+4000 characters stays plain text. Everything goes in as text, and only `http(s)` links open (through `open(url)`).
+
 ## Test
 
     swift test
