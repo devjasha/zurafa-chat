@@ -404,7 +404,10 @@ class Chat {
     if (was.work && fold && !a.parentNode.querySelector(':scope > .work')) {
       was.work.inert = true;
       fold.after(was.work);
-      was.work.animate([{ height: `${was.work.offsetHeight}px`, opacity: 1, overflow: 'hidden' }, { height: '0px', opacity: 0, overflow: 'hidden' }], { duration: 250, easing: 'ease-out' }).onfinish = () => was.work.remove();
+      // Held at nothing once done and taken out then, or on a timer where a hidden window sends no finish.
+      const gone = () => was.work.remove();
+      was.work.animate([{ height: `${was.work.offsetHeight}px`, opacity: 1, overflow: 'hidden' }, { height: '0px', opacity: 0, overflow: 'hidden' }], { duration: 250, easing: 'ease-out', fill: 'forwards' }).onfinish = gone;
+      setTimeout(gone, 300);
     }
     if (!end) return;
     const until = performance.now() + 260, log = this.log;
