@@ -89,10 +89,30 @@ test('user notes', () => {
   const path = '/var/folders/tk/31t/T/zurafa-paste-74149891-44FD.png';
   assert.deepEqual(M.userNotes(`@${path}\nThe dashboard doesn't look good.`), [user("The dashboard doesn't look good.", [path])]);
   assert.deepEqual(M.userNotes('see @/tmp/zurafa-paste-1.txt'), [user('see @/tmp/zurafa-paste-1.txt')]);
+  // The iPhone's older form: the paths ahead of the text, on its first line.
+  const second = '/var/folders/tk/31t/T/zurafa-paste-1797929543616962000.png', win = 'C:\\Users\\me\\AppData\\Local\\Temp\\zurafa-paste-2-shot.jpg';
+  assert.deepEqual(M.userNotes(`@${path} @${second} Ich würde gerne das Design bearbeiten.\nZweite Zeile`), [user('Ich würde gerne das Design bearbeiten.\nZweite Zeile', [path, second])]);
+  assert.deepEqual(M.userNotes(`@${win} look`), [user('look', [win])]);
+  assert.deepEqual(M.userNotes(`@${path}`), [user('', [path])]);
+  assert.deepEqual(M.userNotes(`look @${path}`), [user(`look @${path}`)], 'only leading tokens');
+  assert.deepEqual(M.userNotes('@src/zurafa-paste-1.png fix it'), [user('@src/zurafa-paste-1.png fix it')], 'an absolute path only');
+  assert.deepEqual(M.userNotes(`@${path}x.txt hi`), [user(`@${path}x.txt hi`)], 'a png or jpeg only');
   // A compaction's summary, whole.
   const text = 'This session is being continued from a previous conversation that ran out of context. Summary: <zurafa from="x">a</zurafa>';
   assert.deepEqual(M.userNotes(`\n${text}`), [{ kind: 'summary', text }]);
   assert.deepEqual(M.turns([{ kind: 'user', id: '1', text: zurafa('t45 fix-paste', 'hi') }], false)[0].notes.map((n) => n.kind), ['note']);
+});
+
+test('status notes are one line; notes with words are bubbles', () => {
+  assert.deepEqual(M.noteStatus('finished its turn; see zurafa read t7'), { kind: 'finished', verb: 'finished its turn', detail: '', pane: 't7' });
+  assert.deepEqual(M.noteStatus('finished its turn: I closed the Mac gap; see zurafa read t39'), { kind: 'finished', verb: 'finished its turn', detail: 'I closed the Mac gap', pane: 't39' });
+  assert.deepEqual(M.noteStatus('finished its turn'), { kind: 'finished', verb: 'finished its turn', detail: '', pane: null });
+  assert.deepEqual(M.noteStatus('is blocked (permission); see zurafa read t2'), { kind: 'blocked', verb: 'needs approval', detail: '', pane: 't2' });
+  assert.deepEqual(M.noteStatus('is blocked (question); see zurafa read t2'), { kind: 'blocked', verb: 'is waiting for you', detail: '', pane: 't2' });
+  assert.deepEqual(M.noteStatus('is waiting on a dialog on its device'), { kind: 'blocked', verb: 'is waiting on a dialog', detail: '', pane: null });
+  assert.deepEqual(M.noteStatus('hit an error: disk full; see zurafa read t3'), { kind: 'error', verb: 'hit an error', detail: 'disk full', pane: 't3' });
+  assert.deepEqual(M.noteStatus('exited (exit 3); see zurafa read t2'), { kind: 'exited', verb: 'exited (exit 3)', detail: '', pane: 't2' });
+  for (const words of ['Verdict: OK once 3 musts are fixed.', 'finished its turnaround', 'request #4 (approval) for the user: ship?', '48 tests pass']) assert.equal(M.noteStatus(words), null, words);
 });
 
 test('approval keys answer only on a card Ctrl+Shift+Y armed, and Enter never approves', () => {

@@ -108,6 +108,33 @@ function reveal(md, item) {
 }
 
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+// Thumbnails by path and size, kept across redraws (the chat redraws whole): a promise of a data: URL, or null for a paste
+// that is gone, with `done` and `value` once it is in, so a redraw shows it at once.
+// shortcut: a failure is kept too (a reconnect doesn't retry it); reopen the chat to retry.
+const thumbs = new Map();
+function thumb(host, path, max) {
+  const key = `${max} ${path}`;
+  if (thumbs.has(key)) return thumbs.get(key);
+  const got = (host.pasteThumb ? host.pasteThumb(path, max) : Promise.reject(new Error('no thumbnails'))).then((r) => `data:${r.mime};base64,${r.data}`, () => null);
+  got.then((v) => Object.assign(got, { done: true, value: v }));
+  thumbs.set(key, got);
+  return got;
+}
+/** A screenshot whole, over the window, until a click or Escape; the thumbnail shows until the full image is in. */
+function lightbox(host, path, small) {
+  const box = el('div', 'lightbox'), img = el('img');
+  img.alt = 'Screenshot';
+  img.src = small;
+  box.tabIndex = -1;
+  box.append(img);
+  const close = () => { box.remove(); removeEventListener('keydown', esc, true); };
+  const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  box.onclick = close;
+  addEventListener('keydown', esc, true);
+  document.body.append(box);
+  box.focus();
+  thumb(host, path, 0).then((r) => { if (r) img.src = r; });
+}
 /** Asks the app for an agent's models (Pi's depend on its logins), again after half a minute. */
 const modelsRead = {};
 function loadModels(agent) {
@@ -486,26 +513,57 @@ class Chat {
     }
     return box;
   }
-  /** A part of the user message: the user's bubble, a card for a note another agent sent (two lines, or one for "finished its
-   * turn"; a click shows it all), or a divider that opens on a compaction's summary. `host.noteZur(from)`: the sender's face
-   * and colour (#rrggbb), or null for a sender that is no Zur. */
+  /** A part of the user message: the user's bubble (its screenshots on top), a note from another agent, or a divider that
+   *  opens on a compaction's summary. A note about how a turn went is one quiet line (a click opens what it said; an
+   *  approval gets Review, `host.openPane(pane)`, which opens the pane and its own card); a note with words is an incoming
+   *  bubble with the sender's face, three lines until a click. `host.noteZur(from)`: the sender's pixel avatar as a canvas
+   *  (`face`, freestanding) and colour (#rrggbb), or null for a sender that is no Zur. */
   user(n, id, at) {
-    if (n.kind === 'user') { const b = el('div', 'bubble'); for (const p of n.images) { const c = el('span', 'shot', 'Screenshot'); c.title = p; b.append(c); } if (n.text) b.append(el('div', '', n.text)); return b; }
-    const open = !!this.open.get(id), b = el('button', `${n.kind === 'note' ? 'note' : 'divider'}${open ? ' open' : ''}`);
-    b.setAttribute('aria-expanded', open);
-    b.onclick = () => this.toggle(id, false);
-    if (n.kind === 'summary') { b.append(el('span', '', 'Earlier conversation summarized')); return open ? add(el('div', 'summed'), b, markdown(n.text)) : b; }
-    const zur = this.host.noteZur?.(n.from), name = n.from.replace(/@[^@]*$/, '') || n.from, done = n.text.startsWith('finished its turn');
-    const time = at && !isNaN(Date.parse(at)) ? new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
-    if (zur?.color) b.style.setProperty('--c', zur.color);
-    if (done) b.classList.add('one');
-    const head = add(el('span', 'h'), add(el('span', 'nf'), zur?.face || el('i')), el('b', '', name));
-    if (done && !open) add(head, el('span', 's', ['finished its turn', time].filter(Boolean).join(' · ')), el('span', 'more', 'Show'));
-    else add(head, el('span', 'tag', 'Note'), el('span', 's', [`→ ${this.meta.agentName}`, time].filter(Boolean).join(' · ')));
-    add(b, head, (!done || open) && el('span', 't', n.text), !open && !done && (n.text.length > 120 || n.text.includes('\n')) && el('span', 'more', 'Show all'));
-    b.title = open ? 'Show less' : 'Show the whole note';
-    b.setAttribute('aria-label', `Note from ${name}: ${n.text}`);
-    return b;
+    if (n.kind === 'user') return add(el('div', `bubble${n.images.length ? ' img' : ''}`), n.images.length && this.shots(n.images), n.text && el('div', 't', n.text));
+    const open = !!this.open.get(id);
+    if (n.kind === 'summary') {
+      const b = el('button', `divider${open ? ' open' : ''}`);
+      b.setAttribute('aria-expanded', open);
+      b.onclick = () => this.toggle(id, false);
+      b.append(el('span', '', 'Earlier conversation summarized'));
+      return open ? add(el('div', 'summed'), b, markdown(n.text)) : b;
+    }
+    const zur = this.host.noteZur?.(n.from), name = n.from.replace(/@[^@]*$/, '') || n.from, status = M.noteStatus(n.text);
+    const face = add(el('span', 'nf'), zur?.face || name[0]?.toUpperCase());
+    if (status) {
+      const time = at && !isNaN(Date.parse(at)) ? new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+      const row = el('div', `nev ${status.kind}${open ? ' open' : ''}`), h = el(status.detail ? 'button' : 'div', 'h'), chv = status.detail && app.icon('chev', 8, 2);
+      if (chv) chv.setAttribute('class', 'chv');
+      add(h, face, el('b', '', name), el('span', 'v', status.verb), el('span', 'sp'), time && el('span', 'tm', time), chv);
+      if (status.detail) { h.onclick = () => this.toggle(id, false); h.setAttribute('aria-expanded', open); }
+      h.setAttribute('aria-label', `${name} ${status.verb}${status.detail ? `: ${status.detail}` : ''}`);
+      const review = status.kind === 'blocked' && status.pane && this.host.openPane && el('button', 'review', 'Review');
+      if (review) review.onclick = () => this.host.openPane(status.pane);
+      return add(row, add(el('div', 'line'), h, review), open && el('div', 'd', status.detail));
+    }
+    const row = el('div', 'nbub'), bb = el('button', `bb${open ? ' open' : ''}`), nm = el('div', 'nm', name), t = el('span', 't', n.text);
+    if (zur?.color) nm.style.setProperty('--c', zur.color);
+    bb.append(t, el('span', 'more', 'More'));
+    bb.onclick = () => this.toggle(id, false);
+    bb.title = open ? 'Show less' : 'Show the whole note';
+    bb.setAttribute('aria-label', `Note from ${name}: ${n.text}`);
+    // "More" only when the three lines cut it, measured once the redraw has put it in the page.
+    queueMicrotask(() => bb.classList.toggle('long', open || t.scrollHeight > t.clientHeight + 1));
+    return add(row, face, add(el('div', 'col'), nm, bb));
+  }
+  /** A message's screenshots, from `host.pasteThumb(path, max)` (the daemon's ui.paste_thumb): one wide, several in two
+   *  columns; a click shows it whole. One the Mac no longer has is a quiet placeholder. */
+  shots(paths) {
+    const box = el('div', `shots${paths.length > 1 ? ' grid' : ''}`);
+    for (const p of paths) {
+      const s = el('button', 'shot'), got = thumb(this.host, p, 512);
+      s.title = p;
+      s.setAttribute('aria-label', 'Screenshot');
+      const show = (r) => { if (!r) return s.replaceWith(add(el('span', 'gone'), app.icon('image', 13), el('span', '', 'Screenshot no longer on the Mac'))); const i = el('img'); i.alt = ''; i.src = r; s.append(i); s.onclick = () => lightbox(this.host, p, r); };
+      box.append(s);
+      if (got.done) show(got.value); else { s.classList.add('loading'); got.then((r) => { s.classList.remove('loading'); show(r); }); }
+    }
+    return box;
   }
   counts(c) { return [el('span', 'plus', `+${c.added}`), el('span', 'minus', `−${c.removed}`)]; }
   step(items, live) {

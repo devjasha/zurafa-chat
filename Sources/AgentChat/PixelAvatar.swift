@@ -255,7 +255,7 @@ public struct PixelAvatarView: View {
     public var body: some View {
         let art = PixelAvatar.of(avatar)
         let rgb = PixelAvatar.rgb(color)
-        Canvas { ctx, size in
+        return Canvas { ctx, size in
             let cell = min(size.width, size.height) / 12
             var paths: [Character: Path] = [:]
             for (y, row) in art.rows.enumerated() {

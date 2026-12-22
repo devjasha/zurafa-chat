@@ -50,6 +50,11 @@ and put its `box` in the page. The host:
   prompt `prompt` only. `optionWarning` puts a warning under an option (Codex's "always"). Without them, Deny and
   Allow; plain Enter never approves.
 - optionally `faces()`: more Zur names whose notes in the chat show their face (`zurFace`), as on the Mac `chatFaces`
+- optionally `noteZur(from)`: a note sender's pixel avatar as a 12×12 canvas (shown freestanding) and its colour,
+  `{ face, color }`, or null for a sender that is no Zur
+- optionally `openPane(pane)`: shows a pane; an approval note's Review button opens it (nothing is answered from the note)
+- optionally `pasteThumb(path, max)`: a sent screenshot as `{ data, mime }` (base64), the daemon's `ui.paste_thumb`;
+  max 0 is the whole file, for the lightbox. A rejection shows "Screenshot no longer on the Mac"
 - optionally `attach`: `pick()`, `paths(files)` and `clipboard()`, each resolving to `[{ path, name, size, thumb }]` or `[{ name, error }]`,
   and `remote`, the host files are copied to (or null). With it the composer has a + menu, takes pasted and dropped files and
   sends each as `@path` before the text
