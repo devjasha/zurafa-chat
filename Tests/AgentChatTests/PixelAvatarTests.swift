@@ -16,8 +16,18 @@ final class PixelAvatarTests: XCTestCase {
 
     func testUnknownIdsFallBackToTheDefaults() {
         XCTAssertEqual(PixelAvatar.of(nil).id, "robot")
-        XCTAssertEqual(PixelAvatar.of("dragon").id, "robot")
-        XCTAssertEqual(PixelAvatar.of("fox").id, "fox")
+        XCTAssertEqual(PixelAvatar.of("griffin").id, "robot")
         XCTAssertEqual(PixelAvatar.rgb(""), 0x3E7BFA)
+    }
+
+    func testRetiredIdsResolveToTheirReplacements() {
+        XCTAssertEqual(PixelAvatar.of("fox").id, "penguin")
+        XCTAssertEqual(PixelAvatar.of("wizard").id, "bear")
+        for id in ["penguin", "bear", "bunny", "wyrmling", "hatchling", "dragon"] { XCTAssertEqual(PixelAvatar.of(id).id, id) }
+    }
+
+    func testANameStillPicksFromTheOldTenSlots() {
+        // The slots of robot, cat, fox, ghost, owl, frog, alien, slime, knight, wizard, with fox and wizard redrawn.
+        XCTAssertEqual(PixelAvatar.byName.map(\.id), ["robot", "cat", "penguin", "ghost", "owl", "frog", "alien", "slime", "knight", "bear"])
     }
 }

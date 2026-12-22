@@ -38,19 +38,19 @@ public struct PixelAvatar: Identifiable, Equatable {
             "..oommmmoo..",
             "....oooo....",
         ]),
-        PixelAvatar(id: "fox", title: "Fox", rows: [
-            "o..........o",
-            "oo........oo",
-            "owo......owo",
-            "owmoooooomwo",
-            "ommmmmmmmmmo",
-            "omkwmmmmkwmo",
-            "omkkmmmmkkmo",
-            ".owwmmmmwwo.",
-            "..owwwwwwo..",
-            "...owkkwo...",
-            "....owwo....",
-            ".....oo.....",
+        PixelAvatar(id: "penguin", title: "Penguin", rows: [
+            "....oooo....",
+            "..oommmmoo..",
+            ".ommmmmmmmo.",
+            ".omwwmmwwmo.",
+            "omwkwwwwkwmo",
+            "omwwwyywwwmo",
+            "omwwwyywwwmo",
+            "omwwwwwwwwmo",
+            "omwwwwwwwwmo",
+            ".omwwwwwwmo.",
+            "..oooooooo..",
+            "..yy....yy..",
         ]),
         PixelAvatar(id: "ghost", title: "Ghost", rows: [
             "....oooo....",
@@ -136,19 +136,75 @@ public struct PixelAvatar: Identifiable, Equatable {
             "..oddmmddo..",
             "...oooooo...",
         ]),
-        PixelAvatar(id: "wizard", title: "Wizard", rows: [
-            ".....o......",
-            "....omo.....",
-            "....ommo....",
-            "...omymo....",
-            "...ommmmo...",
+        PixelAvatar(id: "bear", title: "Bear", rows: [
+            "............",
+            ".ooo....ooo.",
+            "olmoooooomlo",
+            "ommmmmmmmmmo",
+            "omkwmmmmkwmo",
+            "omkkmmmmkkmo",
+            "ommmwwwwmmmo",
+            "ommwwkkwwmmo",
+            "ormwwwwwwmro",
+            ".ommwwwwmmo.",
+            "..oommmmoo..",
+            "....oooo....",
+        ]),
+        PixelAvatar(id: "bunny", title: "Bunny", rows: [
+            "..oo....oo..",
+            ".olo....olo.",
+            ".oro....oro.",
+            ".oro....oro.",
+            ".omoooooomo.",
+            "ommmmmmmmmmo",
+            "omkwmmmmkwmo",
+            "omkkmmmmkkmo",
+            "ommmmrrmmmmo",
+            ".ommmwwmmmo.",
             "..ommmmmmo..",
-            "oddddddddddo",
-            "..osksskso..",
-            "..owsssswo..",
-            "..owwwwwwo..",
-            "...owwwwo...",
-            "....owwo....",
+            "...oooooo...",
+        ]),
+        PixelAvatar(id: "wyrmling", title: "Wyrmling", rows: [
+            "...o....o...",
+            "..oyo..oyo..",
+            "..oooooooo..",
+            "doommmmmmood",
+            "domwkmmwkmod",
+            "domkkmmkkmod",
+            "dommmrrmmmod",
+            ".omllllllmo.",
+            ".omllllllmo.",
+            "..omllllmo..",
+            "...ommmmooo.",
+            "....oooo.oo.",
+        ]),
+        PixelAvatar(id: "hatchling", title: "Hatchling", rows: [
+            "............",
+            "...o....o...",
+            "...oooooo...",
+            "..ommmmmmo..",
+            "o.okwmmkwo.o",
+            "owokkmmkkowo",
+            "owommmmmmowo",
+            "owwowwwwowwo",
+            "owmwwwwwwmwo",
+            "owwwwmwwwwwo",
+            ".owwwwwwmwo.",
+            "..oooooooo..",
+        ]),
+        PixelAvatar(id: "dragon", title: "Dragon", rows: [
+            ".oo.........",
+            "oyyo........",
+            ".oyyoooo....",
+            "..oyommmoo..",
+            ".oommmmwkmo.",
+            "ommmmmmmmmmo",
+            "dommmmmmmmko",
+            "odmmmmoooooo",
+            "dommmmowowo.",
+            "odmmmmmmmo..",
+            ".odmmmmmo...",
+            "..oooooo....",
         ]),
     ]
 
@@ -158,8 +214,16 @@ public struct PixelAvatar: Identifiable, Equatable {
         ("teal", "Teal", 0x12A594), ("blue", "Blue", 0x3E7BFA), ("purple", "Purple", 0x8E4EC6), ("pink", "Pink", 0xE93D82),
     ]
 
+    /// The first 10, in this order, are the ones a name picks from (`Captain.pixel`): frozen, so adding drawings moves nobody.
+    public static let byName = all.prefix(10)
+    /// Retired ids, as saved looks still hold them, and the drawings that took their place.
+    public static let renamed = ["fox": "penguin", "wizard": "bear"]
+
     /// An unknown or empty id (nothing picked yet, or a newer client's) is the first one.
-    public static func of(_ id: String?) -> PixelAvatar { all.first { $0.id == id } ?? all[0] }
+    public static func of(_ id: String?) -> PixelAvatar {
+        let id = id.map { renamed[$0] ?? $0 }
+        return all.first { $0.id == id } ?? all[0]
+    }
     public static func rgb(_ id: String?) -> Int { (colors.first { $0.id == id } ?? colors[5]).rgb }
 
     /// A pixel's color: shades of `rgb` for o/d/m/l, fixed ones for the rest; nil is clear.
