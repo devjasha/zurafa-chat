@@ -162,56 +162,40 @@ public struct HopDots: View {
     }
 }
 
-/// An agent's message that just came in streams in: its text shows from the top down behind a soft edge,
-/// quickly. Timed from `since`, so a row rebuilt meanwhile carries on where it was.
-public struct StreamIn: ViewModifier {
-    let since: Date?
-    let length: Int
-    @Environment(\.accessibilityReduceMotion) private var still
-    @State private var done = false
-
-    /// Long messages take longer, within bounds: about 3,000 characters a second, so a long answer is read within a second.
-    static func duration(_ length: Int) -> Double { min(max(Double(length) / 3000, 0.2), 0.7) }
-
-    public func body(content: Content) -> some View {
-        let duration = Self.duration(length)
-        if let since, !still, !done, Date().timeIntervalSince(since) < duration {
-            TimelineView(.animation) { ctx in
-                let p = min(max(ctx.date.timeIntervalSince(since) / duration, 0), 1)
-                content.mask {
-                    GeometryReader { g in
-                        // The soft edge is about three lines tall, whatever the message's height.
-                        let edge = 48 / max(g.size.height, 1), front = p * (1 + edge)
-                        LinearGradient(colors: [.black, .clear], startPoint: UnitPoint(x: 0.5, y: front - edge), endPoint: UnitPoint(x: 0.5, y: front))
-                    }
-                }
-            }
-            .task {
-                try? await Task.sleep(for: .seconds(duration - Date().timeIntervalSince(since)))
-                done = true
-            }
-        } else {
-            content
-        }
-    }
+/// The chat's timing, one rhythm on the Mac, the iPhone and the web (chat.js `motion`, chat.css `--ease`): one thing moves at a time.
+public enum ChatMotion {
+    /// An ease-out that starts quick and settles softly: cubic-bezier(.2, .8, .2, 1).
+    public static let curve = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.2, y: 0.8), endControlPoint: UnitPoint(x: 0.2, y: 1))
+    public static func ease(_ duration: Double) -> Animation { .timingCurve(0.2, 0.8, 0.2, 1, duration: duration) }
+    /// The typing bubble growing into the answer.
+    public static let morph = 0.3
+    /// The work folds once the answer is in, not while it grows.
+    public static let fold = 0.2
+    /// Each block of an answer fades in, 50 ms after the one before; the last starts at most 0.27 s in.
+    public static let block = 0.18, stagger = 0.05, lastStart = 0.27
+    /// A step while the agent works, and the typing bubble: a fade, no rise.
+    public static let step = 0.15
+    /// The user's message rising into place.
+    public static let user = 0.2
 }
 
-/// An agent's message that just came in flies in: it rises a few points into place as it fades in.
-/// Timed from `since`, like `StreamIn`.
-public struct FlyIn: ViewModifier {
+/// What just came in fades in where it lies (rising `rise` pt), timed from `since`, so a row rebuilt meanwhile carries on
+/// where it was. Shows at once with Reduce Motion, and for history (nil).
+public struct Reveal: ViewModifier {
     let since: Date?
+    let delay, duration, rise: Double
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var done = false
-    static let duration = 0.25
 
     public func body(content: Content) -> some View {
-        if let since, !still, !done, Date().timeIntervalSince(since) < Self.duration {
+        let end = delay + duration
+        if let since, !still, !done, Date().timeIntervalSince(since) < end {
             TimelineView(.animation) { ctx in
-                let p = min(max(ctx.date.timeIntervalSince(since) / Self.duration, 0), 1), e = 1 - pow(1 - p, 3)
-                content.opacity(e).offset(y: 6 * (1 - e)).scaleEffect(0.985 + 0.015 * e, anchor: .bottomLeading)
+                let e = ChatMotion.curve.value(at: min(max((ctx.date.timeIntervalSince(since) - delay) / duration, 0), 1))
+                content.opacity(e).offset(y: rise * (1 - e))
             }
             .task {
-                try? await Task.sleep(for: .seconds(Self.duration - Date().timeIntervalSince(since)))
+                try? await Task.sleep(for: .seconds(end - Date().timeIntervalSince(since)))
                 done = true
             }
         } else {
@@ -221,13 +205,59 @@ public struct FlyIn: ViewModifier {
 }
 
 extension View {
-    /// Streams in an agent's text that came in at `since` (see `StreamIn`); nil shows it at once.
-    public func streamIn(_ since: Date?, length: Int) -> some View { modifier(StreamIn(since: since, length: length)) }
-    /// Flies in an agent's message that came in at `since` (see `FlyIn`); nil shows it in place.
-    public func flyIn(_ since: Date?) -> some View { modifier(FlyIn(since: since)) }
+    /// Block `index` of an answer that came in at `since` (see `Reveal`): blocks appear one after another.
+    public func reveal(_ since: Date?, block index: Int) -> some View {
+        modifier(Reveal(since: since, delay: min(Double(index) * ChatMotion.stagger, ChatMotion.lastStart), duration: ChatMotion.block, rise: 4))
+    }
+    /// A step that came in at `since` while the agent works: a fade only.
+    public func fadeIn(_ since: Date?) -> some View { modifier(Reveal(since: since, delay: 0, duration: ChatMotion.step, rise: 0)) }
+}
+
+/// Shows its content at `shown` (0...1) of its height, laid out again each frame of an animation, so what holds the
+/// chat follows the fold: the iPhone's bottom anchor, the Mac's table row. Clip it.
+public struct Collapse: Layout {
+    public var shown: Double
+    public init(shown: Double) { self.shown = shown }
+    public var animatableData: Double {
+        get { shown }
+        set { shown = newValue }
+    }
+
+    public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let size = subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) ?? .zero
+        return CGSize(width: size.width, height: size.height * shown)
+    }
+
+    public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil))
+    }
+}
+
+/// When a turn's work shows, given when it stopped being live (`answered`): the work stays out while the answer grows
+/// in (`ChatMotion.morph`), folds after it (`ChatMotion.fold`), then leaves the view. Nothing waits with Reduce Motion.
+public enum FoldAfter {
+    public enum Phase: Equatable { case none, held, folding }
+    public static func phase(_ answered: Date?, still: Bool, now: Date = Date()) -> Phase {
+        guard let answered, !still else { return .none }
+        let t = now.timeIntervalSince(answered)
+        return t < ChatMotion.morph ? .held : t < ChatMotion.morph + ChatMotion.fold ? .folding : .none
+    }
+    /// Redraws (`tick`) when the hold ends, in the fold's animation, and when the fold ends.
+    @MainActor public static func run(_ answered: Date?, still: Bool, tick: @escaping () -> Void) async {
+        guard let answered, phase(answered, still: still) != .none else { return }
+        func wait(_ until: Double) async -> Bool {
+            let left = until - Date().timeIntervalSince(answered)
+            if left > 0 { try? await Task.sleep(for: .seconds(left)) }
+            return !Task.isCancelled
+        }
+        guard await wait(ChatMotion.morph) else { return }
+        withAnimation(ChatMotion.ease(ChatMotion.fold)) { tick() }
+        guard await wait(ChatMotion.morph + ChatMotion.fold) else { return }
+        tick()
+    }
 }
 
 extension AnyTransition {
-    /// A new chat row: rises a little into place as it fades in.
+    /// The user's message: rises a little into place as it fades in.
     public static let rise = AnyTransition.asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .opacity)
 }

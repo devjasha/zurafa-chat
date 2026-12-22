@@ -142,7 +142,11 @@ class Fake {
   set textContent(t) { this.kids = [String(t)]; }
   get textContent() { return this.kids.map((k) => (typeof k === 'string' ? k : k.textContent)).join(''); }
   all(tag) { return this.kids.flatMap((k) => (typeof k === 'string' ? [] : [...(k.tagName === tag ? [k] : []), ...k.all(tag)])); }
+  get children() { return this.kids.filter((k) => typeof k !== 'string'); }
+  get classList() { return { add: (c) => { this.className = `${this.className} ${c}`.trim(); } }; }
 }
+let reduceMotion = false;
+globalThis.matchMedia = () => ({ matches: reduceMotion });
 globalThis.document = { createElement: (tag) => new Fake(tag) };
 globalThis.ChatModel = M;
 require('./chat.js');
@@ -184,4 +188,22 @@ test('markdown: long lines render fast', () => {
     const t0 = performance.now(); md(s);
     assert.ok(performance.now() - t0 < 50, `${JSON.stringify(s.slice(0, 8))}… x${s.length}: ${performance.now() - t0} ms`);
   }
+});
+
+test('an answer arrives: blocks rise one after another, the work folds after it, nothing waits with Reduce Motion', () => {
+  const { motion, reveal } = globalThis.ZurafaChat;
+  const answer = (arrived) => reveal(md('one\n\ntwo\n\nthree\n\nfour\n\nfive\n\nsix\n\nseven'), { arrived });
+  const delays = (m) => m.children.map((b) => (b.className.includes('reveal') ? parseInt(b.style.animationDelay) : null));
+  assert.deepEqual(delays(answer(Date.now())), [0, 50, 100, 150, 200, 250, 270], 'top-level blocks, 50 ms apart, the last starting by 270 ms');
+  // A redraw 300 ms in carries on where it was instead of starting over: the first three are done, the rest are partway.
+  const later = delays(answer(Date.now() - 300)), want = [null, null, null, -150, -100, -50, -30];
+  assert.ok(later.every((d, i) => (d === null ? want[i] === null : Math.abs(d - want[i]) <= 3)), `${later}`);
+  assert.deepEqual(delays(answer(undefined)), Array(7).fill(null), 'history shows at once');
+  reduceMotion = true;
+  assert.deepEqual(delays(answer(Date.now())), Array(7).fill(null), 'Reduce Motion: no fade and no stagger');
+  reduceMotion = false;
+  // The fold starts when the answer has grown (morph() delays it by motion.morph), so one thing moves at a time; the
+  // frames of the pinned chat holding still through both are checked in a real web view (ChatArrivalShotTests).
+  assert.deepEqual([motion.morph, motion.fold, motion.ease], [300, 200, 'cubic-bezier(0.2, 0.8, 0.2, 1)']);
+  assert.ok(motion.lastStart + motion.block <= motion.morph + motion.fold, 'the answer is in before the work has folded');
 });

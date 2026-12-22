@@ -118,10 +118,12 @@ public struct ChatList: NSViewRepresentable {
             table.layoutSubtreeIfNeeded()
             let y = max(table.frame.height - scroll.contentView.bounds.height + scroll.contentInsets.bottom, -scroll.contentInsets.top)
             guard abs(scroll.contentView.bounds.origin.y - y) > 0.5 else { return }
-            if animated {
+            // A glide only where it is seen: AppKit leaves a hidden clip view's animated bounds where they were.
+            if animated, scroll.window?.occlusionState.contains(.visible) == true {
                 NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.3
-                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    // As the answer growing out of the typing bubble, so its bottom stays put.
+                    ctx.duration = ChatMotion.morph
+                    ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
                     scroll.contentView.animator().setBoundsOrigin(NSPoint(x: 0, y: y))
                 }
             } else {
@@ -181,9 +183,11 @@ public struct ChatList: NSViewRepresentable {
             cell.identifier = Self.column
             let row = rows[index], id = row.id
             // The row reports its own height: a fold opened in place, or text wrapping differently than measured.
+            // While pinned it hangs from its bottom, as the chat does: a turn whose work folds keeps its answer in place
+            // until the row follows.
             cell.host.rootView = AnyView(content(row).id(id).fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] h in self?.reported(id, h.rounded(.up)) }
-                .frame(maxHeight: .infinity, alignment: .top))
+                .frame(maxHeight: .infinity, alignment: list?.pinned == true ? .bottom : .top))
             return cell
         }
 

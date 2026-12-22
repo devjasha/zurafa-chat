@@ -91,17 +91,20 @@ function markdown(text) {
   return out;
 }
 
-/** An agent's message that just came in streams in from the top, as the Mac's StreamIn: timed from its arrival, so a redraw carries on where it was. */
-function stream(md, item) {
-  const secs = Math.min(Math.max((item.text || '').length / 3000, 0.2), 0.7), gone = (Date.now() - item.arrived) / 1000;
-  if (item.arrived && gone < secs) { md.classList.add('stream'); md.style.animationDuration = `${secs}s`; md.style.animationDelay = `${-gone}s`; }
-  return md;
+/** The chat's timing in ms, as the Mac's ChatMotion; chat.css has the same curve (--ease) and durations. One thing moves at a
+ * time: the answer grows out of the typing bubble, then the work above folds. */
+const motion = { ease: 'cubic-bezier(0.2, 0.8, 0.2, 1)', morph: 300, fold: 200, block: 180, stagger: 50, lastStart: 270, step: 150, user: 200 };
+/** What just came in animates in (chat.css `cls`) from its arrival, so a redraw carries on where it was instead of starting
+ * over. Nothing for history (no `arrived`), nor with Reduce Motion: no delay either. */
+function appear(e, item, cls, ms, delay = 0) {
+  const gone = Date.now() - item?.arrived;
+  if (item?.arrived && !still() && gone < delay + ms) { e.classList.add(cls); e.style.animationDelay = `${delay - gone}ms`; }
+  return e;
 }
-/** The message holding it flies in, as the Mac's FlyIn. */
-function fly(box, item) {
-  const gone = (Date.now() - item.arrived) / 1000;
-  if (item.arrived && gone < 0.25) { box.classList.add('fly'); box.style.animationDelay = `${-gone}s`; }
-  return box;
+/** An answer's top-level blocks rise in one after another, 50 ms apart, the last starting at most 270 ms in. */
+function reveal(md, item) {
+  [...md.children].forEach((b, i) => appear(b, item, 'reveal', motion.block, Math.min(i * motion.stagger, motion.lastStart)));
+  return md;
 }
 
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -393,26 +396,31 @@ class Chat {
     const s = { ...this.data.settings, ...this.changed };
     this.input.setChips(controls(this.meta.agent, s, this.meta.agent === 'claude' ? (c) => this.change(c) : null));
   }
-  /** The answer that took the typing bubble's place grows from its height to its own (FLIP), while the work above folds
+  /** The answer that took the typing bubble's place grows from its height to its own (FLIP), then the work above folds
    * away; a chat at the bottom keeps its bottom still. Web animations leave no height behind, even when cut short. */
   morph(was, end) {
     const a = [...this.col.querySelectorAll('.answer')].find((x) => x.dataset.turn === was.id);
     if (!a || a.classList.contains('typing') || still()) return;
-    a.classList.remove('fly');
-    a.animate([{ height: `${was.height}px`, overflow: 'hidden' }, { height: `${a.offsetHeight}px`, overflow: 'hidden' }], { duration: 250, easing: 'ease-out' });
+    a.animate([{ height: `${was.height}px`, overflow: 'hidden' }, { height: `${a.offsetHeight}px`, overflow: 'hidden' }], { duration: motion.morph, easing: motion.ease });
     const fold = a.parentNode.querySelector(':scope > .fold');
     if (was.work && fold && !a.parentNode.querySelector(':scope > .work')) {
       was.work.inert = true;
       fold.after(was.work);
       // Held at nothing once done and taken out then, or on a timer where a hidden window sends no finish.
       const gone = () => was.work.remove();
-      was.work.animate([{ height: `${was.work.offsetHeight}px`, opacity: 1, overflow: 'hidden' }, { height: '0px', opacity: 0, overflow: 'hidden' }], { duration: 250, easing: 'ease-out', fill: 'forwards' }).onfinish = gone;
-      setTimeout(gone, 300);
+      // After the answer grew, not while: the chat moves one thing at a time.
+      was.work.animate([{ height: `${was.work.offsetHeight}px`, opacity: 1, overflow: 'hidden' }, { height: '0px', opacity: 0, overflow: 'hidden' }],
+        { duration: motion.fold, delay: motion.morph, easing: motion.ease, fill: 'forwards' }).onfinish = gone;
+      setTimeout(gone, motion.morph + motion.fold + 50);
     }
     if (!end) return;
-    const until = performance.now() + 260, log = this.log;
-    const hold = () => { log.scrollTop = log.scrollHeight; if (performance.now() < until) requestAnimationFrame(hold); };
-    hold();
+    this.until = performance.now() + motion.morph + motion.fold + 10;
+    this.keep();
+  }
+  /** Holds a chat that was at the bottom there, frame by frame, while an answer grows in and the work above it folds. */
+  keep() {
+    this.log.scrollTop = this.log.scrollHeight;
+    if (performance.now() < this.until) requestAnimationFrame(() => this.keep());
   }
   async change(c) {
     const before = this.changed;
@@ -433,7 +441,7 @@ class Chat {
   toggle(id, fallback) { this.open.set(id, !(this.open.get(id) ?? fallback)); this.draw(); }
   turn(t, last) {
     const m = this.meta, live = last && this.held, box = el('div', 'turn');
-    if (t.notes) box.append(...t.notes.map((n, i) => this.user(n, `n:${t.id}:${i}`, t.user?.at)));
+    if (t.notes) box.append(...t.notes.map((n, i) => { const b = this.user(n, `n:${t.id}:${i}`, t.user?.at); return n.kind === 'user' ? appear(b, t.user, 'rise', motion.user) : b; }));
     const time = (x) => (x ? Date.parse(x) : NaN), start = time(t.user?.at || t.work[0]?.at);
     if (live || t.work.length) {
       const shown = this.open.get(t.id) ?? live, f = el('button', `fold${shown && t.work.length ? ' open' : ''}`), mk = el('span', 'mk');
@@ -455,14 +463,15 @@ class Chat {
     }
     if (t.answer) {
       const a = el('div', 'answer'), foot = el('div', 'meta'), at = time(t.answer.at);
-      a.append(stream(markdown(t.answer.text || ''), t.answer));
-      fly(a, t.answer);
+      a.append(reveal(markdown(t.answer.text || ''), t.answer));
       add(foot, app.tool('copy', 'Copy the answer', () => app.copy(t.answer.text || ''), 11), at && el('span', '', new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })));
       a.dataset.turn = t.id;
       box.append(a, foot);
     } else if (live && m.state !== 'blocked') {
       // Where the answer will be: it takes this bubble's place. Never while the agent waits on you: the card stays last.
-      const dots = add(el('div', 'answer typing'), el('i'), el('i'), el('i'));
+      // Fades in once; redraws carry its fade and the dots' hops on where they were.
+      if (this.typing?.id !== t.id) this.typing = { id: t.id, arrived: Date.now() };
+      const dots = appear(add(el('div', 'answer typing'), ...[0, 1, 2].map((i) => { const d = el('i'); d.style.animationDelay = `${i * 150 - (Date.now() % 1200)}ms`; return d; })), this.typing, 'fade', motion.step);
       dots.dataset.turn = t.id;
       dots.setAttribute('aria-label', `${m.agentName} is working`);
       box.append(dots);
@@ -501,7 +510,7 @@ class Chat {
   counts(c) { return [el('span', 'plus', `+${c.added}`), el('span', 'minus', `−${c.removed}`)]; }
   step(items, live) {
     const box = el('div', 'step');
-    if (items[0].kind !== 'tool') { box.append(stream(markdown(items[0].text || ''), items[0])); return fly(box, items[0]); }
+    if (items[0].kind !== 'tool') { box.append(appear(markdown(items[0].text || ''), items[0], 'fade', motion.step)); return box; }
     const id = `s:${items[0].id}`, open = !!this.open.get(id), b = el('button', `calls${open ? ' open' : ''}`), bad = items.filter((i) => !i.ok).length, chv = app.icon('chev', 8, 2);
     chv.setAttribute('class', 'chv');
     add(b, el('span', '', M.summary(items)), bad && el('span', 'fail', `· ${bad} failed`), chv);
@@ -654,5 +663,5 @@ class Chat {
   }
 }
 
-  root.ZurafaChat = { setup: (a) => Object.assign(app, a), Chat, composer, controls, footer, markdown };
+  root.ZurafaChat = { setup: (a) => Object.assign(app, a), Chat, composer, controls, footer, markdown, motion, reveal };
 })(globalThis);

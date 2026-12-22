@@ -33,6 +33,8 @@ public struct ChatView: View {
     @State private var paging = false
     /// When the agent last stopped: its turn stays live until the answer is read, or `ChatLog.hold` passed.
     @State private var endedAt: Date?
+    /// When the last turn stopped being live, so its work folds after the answer grew in.
+    @State private var answeredAt: Date?
 
     public init(agent: ChatAgent, focused: Bool, host: ChatHost, feed: ChatFeed) {
         (self.agent, self.focused, self.host, self.feed) = (agent, focused, host, feed)
@@ -54,7 +56,8 @@ public struct ChatView: View {
             .padding(.horizontal, 16).padding(.top, feed.problem != nil || (live && turns.isEmpty) ? 16 : 0)
             .frame(maxWidth: ChatView.width).frame(maxWidth: .infinity, alignment: .leading)
             ChatList(turns: Array(turns.enumerated()).suffix(shown).map { i, turn in
-                         TurnView(turn: turn, agent: m, live: held && i == turns.count - 1, last: i == turns.count - 1)
+                         TurnView(turn: turn, agent: m, live: held && i == turns.count - 1, last: i == turns.count - 1,
+                                  answered: i == turns.count - 1 ? answeredAt : nil)
                      },
                      earlier: turns.count > shown || feed.hasEarlier ? { earlier(of: turns.count) } : nil,
                      feed: feed, open: host.open, pinned: $pinned, scrolled: $scrolled)
@@ -96,6 +99,7 @@ public struct ChatView: View {
         }
         .onChange(of: focused) { if focused { composing = true } }
         .onChange(of: live) { was, now in endedAt = was && !now ? Date() : nil }
+        .onChange(of: held) { was, now in answeredAt = was && !now ? Date() : nil }
         // Ends the hold of a turn that stopped without an answer (Esc, an error, a last tool call) even if nothing else redraws.
         .task(id: endedAt) {
             guard endedAt != nil else { return }
@@ -378,29 +382,36 @@ public struct TurnView: View, Equatable {
     let agent: ChatAgent
     let live: Bool
     let last: Bool
+    /// When the turn stopped being live: its work folds only after the answer grew in (`FoldAfter`).
+    let answered: Date?
     /// The theme's ink when made, so a theme change still redraws turns that didn't change.
     private let ink = Theme.ink
     @State private var open: Bool?
     @State private var hover = false
+    /// Redraws when the fold after the answer starts and ends.
+    @State private var tick = 0
     /// The typing bubble and the answer that takes its place.
     @Namespace private var bubble
     @Environment(\.pixelAvatar) private var avatar
     @Environment(\.chatPhoto) private var photo
+    @Environment(\.accessibilityReduceMotion) private var still
 
     /// A finished turn shows only the agent's name and glyph from its pane; the live one also its status.
     public static func == (a: Self, b: Self) -> Bool {
-        a.turn == b.turn && a.agent.dir == b.agent.dir && a.live == b.live && a.last == b.last && a.ink == b.ink
+        a.turn == b.turn && a.agent.dir == b.agent.dir && a.live == b.live && a.last == b.last && a.answered == b.answered && a.ink == b.ink
             && a.agent.icon == b.agent.icon && a.agent.name == b.agent.name
             && (!a.live || (a.agent.state == b.agent.state && a.agent.message == b.agent.message))
     }
 
-    public init(turn: ChatTurn, agent: ChatAgent, live: Bool, last: Bool) {
-        (self.turn, self.agent, self.live, self.last) = (turn, agent, live, last)
+    public init(turn: ChatTurn, agent: ChatAgent, live: Bool, last: Bool, answered: Date? = nil) {
+        (self.turn, self.agent, self.live, self.last, self.answered) = (turn, agent, live, last, answered)
     }
 
     public var body: some View {
-        // The work shows while the agent is on it, and folds away once it answers.
-        let shown = open ?? live
+        // The work shows while the agent is on it, and folds away once it answered, after the answer grew in.
+        let _ = tick
+        let after = live ? .none : FoldAfter.phase(answered, still: still)
+        let shown = open ?? (live || after == .held)
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(turn.notes.enumerated()), id: \.offset) { _, note in
                 switch note.kind {
@@ -408,31 +419,39 @@ public struct TurnView: View, Equatable {
                 case .summary: SummaryLine(text: note.text)
                 case .user:
                     UserBubble(text: note.text, images: note.images)
-                        .transition(.asymmetric(insertion: .scale(scale: 0.9, anchor: .bottomTrailing).combined(with: .opacity), removal: .opacity))
+                        .transition(.rise.animation(ChatMotion.ease(ChatMotion.user)))
                 }
             }
             // With an avatar (Hermes) or a picture (a Zur) every answer shows it, work or not.
             if live || !turn.work.isEmpty || ((avatar != nil || photo != nil) && turn.answer != nil) {
-                FoldLine(agent: agent, title: title, live: live, start: turn.start,
-                         open: Binding(get: { shown }, set: { open = $0 }), expandable: !turn.work.isEmpty)
-                if shown {
-                    VStack(alignment: .leading, spacing: 0) {
-                        let steps = turn.steps
-                        ForEach(Array(steps.enumerated()), id: \.element.id) { i, step in
-                            // The agent's words fly in on their own (WorkRow); tool calls rise.
-                            WorkStep(step: step, live: live).equatable()
-                                .transition(step.isTools ? .rise : .identity)
-                                .padding(.leading, 20).padding(.bottom, 12)
-                                .background(alignment: .topLeading) { Rail(tail: i == steps.count - 1).stroke(Theme.ink.opacity(0.16)) }
+                // The work hangs under its line, spacing included, so a fold leaves nothing behind.
+                VStack(alignment: .leading, spacing: 0) {
+                    FoldLine(agent: agent, title: title, live: live, start: turn.start,
+                             open: Binding(get: { shown }, set: { open = $0 }), expandable: !turn.work.isEmpty)
+                    if shown || (open == nil && after == .folding) {
+                        // Folded frame by frame, so the chat's bottom anchor follows it.
+                        Collapse(shown: shown ? 1 : 0) {
+                            VStack(alignment: .leading, spacing: 0) {
+                                let steps = turn.steps
+                                ForEach(Array(steps.enumerated()), id: \.element.id) { i, step in
+                                    // The agent's words fade in on their own (WorkRow); tool calls too.
+                                    WorkStep(step: step, live: live).equatable()
+                                        .transition(step.isTools ? .opacity.animation(ChatMotion.ease(ChatMotion.step)) : .identity)
+                                        .padding(.leading, 20).padding(.bottom, 12)
+                                        .background(alignment: .topLeading) { Rail(tail: i == steps.count - 1).stroke(Theme.ink.opacity(0.16)) }
+                                }
+                            }
+                            .padding(.top, 8)
                         }
+                        .clipped()
+                        .opacity(shown ? 1 : 0)
                     }
                 }
             }
             if let answer = turn.answer {
                 // The answer sits in a bubble on the left, the user's on the right; the work between stays bare on its rail.
                 // It grows out of the typing bubble it replaces.
-                ChatMarkdown(text: answer.text, ink: Theme.ink, size: 12.5).equatable()
-                    .streamIn(answer.arrived, length: answer.text.count)
+                ChatMarkdown(text: answer.text, ink: Theme.ink, size: 12.5, since: answer.arrived).equatable()
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14).padding(.vertical, 10)
@@ -458,13 +477,15 @@ public struct TurnView: View, Equatable {
                     .padding(.horizontal, 14)
                     .answerBubble()
                     .matchedGeometryEffect(id: "answer", in: bubble)
+                    .transition(.opacity.animation(ChatMotion.ease(ChatMotion.step)))
                     .accessibilityLabel("\(agent.name) is working")
             }
             let changed = turn.changedFiles
             if !changed.isEmpty { ChangedFiles(files: changed, dir: agent.dir) }
         }
-        // The work folds and the answer takes the bubble's place together, also when only the agent's state changed.
-        .animation(.easeOut(duration: 0.25), value: live)
+        // The answer takes the bubble's place, also when only the agent's state changed; the work folds after it.
+        .animation(still ? nil : ChatMotion.ease(ChatMotion.morph), value: live)
+        .task(id: answered) { await FoldAfter.run(answered, still: still) { tick += 1 } }
         .onHover { hover = $0 }
     }
 
@@ -524,7 +545,7 @@ private struct FoldLine: View {
                         .opacity(open || (expandable && hover) ? 1 : 0)
                 }
                 .frame(width: photo == nil ? 14 : 20, height: photo == nil ? 14 : 20)
-                .animation(.spring(duration: 0.4, bounce: 0.5), value: live)
+                .animation(.spring(duration: 0.4, bounce: 0.15), value: live)
                 if live {
                     TimelineView(.periodic(from: .now, by: 1)) { ctx in
                         Text(liveTitle(ctx.date)).foregroundStyle(Theme.ink.opacity(0.6)).contentTransition(.numericText())
@@ -799,10 +820,9 @@ private struct WorkRow: View, Equatable {
             }
         default:
             ChatMarkdown(text: item.text, ink: Theme.ink, size: 12.5).equatable()
-                .streamIn(item.arrived, length: item.text.count)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .flyIn(item.arrived)
+                .fadeIn(item.arrived)
         }
     }
 
@@ -895,37 +915,42 @@ struct ChatMarkdown: View, Equatable {
     let text: String
     let ink: Color
     let size: CGFloat
+    /// When an answer came in: its blocks appear one after another (`reveal`).
+    var since: Date?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(Memo.blocks(text) { MarkdownBlock.parse(text) }.enumerated()), id: \.offset) { _, block in
-                switch block {
-                case .heading(let level, let t):
-                    inline(t).font(.system(size: size * [1.45, 1.25, 1.12, 1.0, 1.0, 1.0][level - 1], weight: .semibold))
-                        .padding(.top, level <= 2 ? 6 : 2)
-                case .paragraph(let t):
-                    inline(t)
-                case .list(let items):
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                Text(item.marker).foregroundStyle(ink.opacity(0.7)).monospacedDigit()
-                                inline(item.text)
+            ForEach(Array(Memo.blocks(text) { MarkdownBlock.parse(text) }.enumerated()), id: \.offset) { i, block in
+                Group {
+                    switch block {
+                    case .heading(let level, let t):
+                        inline(t).font(.system(size: size * [1.45, 1.25, 1.12, 1.0, 1.0, 1.0][level - 1], weight: .semibold))
+                            .padding(.top, level <= 2 ? 6 : 2)
+                    case .paragraph(let t):
+                        inline(t)
+                    case .list(let items):
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    Text(item.marker).foregroundStyle(ink.opacity(0.7)).monospacedDigit()
+                                    inline(item.text)
+                                }
+                                .padding(.leading, CGFloat(item.depth) * 18)
                             }
-                            .padding(.leading, CGFloat(item.depth) * 18)
                         }
+                    case .quote(let t):
+                        inline(t).foregroundStyle(ink.opacity(0.7))
+                            .padding(.leading, 12)
+                            .overlay(alignment: .leading) { Rectangle().fill(ink.opacity(0.2)).frame(width: 3) }
+                    case .code(let language, let code):
+                        CodeCard(language: language, code: code, size: size)
+                    case .table(let rows):
+                        TableCard(rows: rows, ink: ink, size: size)
+                    case .rule:
+                        Divider()
                     }
-                case .quote(let t):
-                    inline(t).foregroundStyle(ink.opacity(0.7))
-                        .padding(.leading, 12)
-                        .overlay(alignment: .leading) { Rectangle().fill(ink.opacity(0.2)).frame(width: 3) }
-                case .code(let language, let code):
-                    CodeCard(language: language, code: code, size: size)
-                case .table(let rows):
-                    TableCard(rows: rows, ink: ink, size: size)
-                case .rule:
-                    Divider()
                 }
+                .reveal(since, block: i)
             }
         }
         .font(.system(size: size))
@@ -937,7 +962,7 @@ struct ChatMarkdown: View, Equatable {
         Text(Memo.inline(t) { (try? AttributedString(markdown: t, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(t) })
     }
 
-    static func == (a: Self, b: Self) -> Bool { a.text == b.text && a.ink == b.ink && a.size == b.size }
+    static func == (a: Self, b: Self) -> Bool { a.text == b.text && a.ink == b.ink && a.size == b.size && a.since == b.since }
 }
 
 /// A fenced code block: its language, a copy button, and the code in its syntax colors.
