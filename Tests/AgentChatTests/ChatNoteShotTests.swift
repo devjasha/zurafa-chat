@@ -10,6 +10,8 @@ final class ChatNoteShotTests: XCTestCase {
     /// A fake screenshot in the temp folder, as a paste is saved; and one the Mac has since deleted.
     static let shot = FileManager.default.temporaryDirectory.appendingPathComponent("zurafa-paste-shot-demo.png").path
     static let gone = FileManager.default.temporaryDirectory.appendingPathComponent("zurafa-paste-0-gone.png").path
+    /// A transparent PNG (a logo on nothing): it shows on the bubble, not on black.
+    static let clear = FileManager.default.temporaryDirectory.appendingPathComponent("zurafa-paste-shot-clear.png").path
 
     static var lines: [String] { [
         #"{"kind":"user","id":"u1","text":"Is the approval card fix through review?","at":"2026-12-17T14:05:00Z"}"#,
@@ -18,6 +20,7 @@ final class ChatNoteShotTests: XCTestCase {
         #"{"kind":"assistant","id":"a2","text":"Both are done: the fix is in and Victini says OK. Want me to merge it?","at":"2026-12-17T14:09:20Z"}"#,
         #"{"kind":"user","id":"u3","text":"@\#(shot) Ich würde gerne das Design der Agenten Nachrichten bearbeiten.","at":"2026-12-17T14:10:00Z"}"#,
         #"{"kind":"user","id":"u4","text":"@\#(gone)\nUnd das hier von letzter Woche","at":"2026-12-17T14:11:00Z"}"#,
+        #"{"kind":"user","id":"u5","text":"@\#(clear)\nDas Logo, freigestellt","at":"2026-12-17T14:12:00Z"}"#,
     ] }
 
     /// Draws the fake screenshot: a dark window with a bar and an orange-framed card.
@@ -33,6 +36,16 @@ final class ChatNoteShotTests: XCTestCase {
         let rep = try XCTUnwrap(image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
         try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: shot))
         try? FileManager.default.removeItem(atPath: gone)
+        let logo = NSImage(size: NSSize(width: 400, height: 280), flipped: true) { _ in
+            NSColor(srgbRed: 0.95, green: 0.52, blue: 0.23, alpha: 1).setFill()
+            NSBezierPath(ovalIn: NSRect(x: 60, y: 40, width: 200, height: 200)).fill()
+            NSColor(srgbRed: 0.27, green: 0.65, blue: 0.35, alpha: 1).setFill()
+            NSBezierPath(roundedRect: NSRect(x: 180, y: 90, width: 170, height: 120), xRadius: 24, yRadius: 24).fill()
+            return true
+        }
+        let clearRep = try XCTUnwrap(logo.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+        XCTAssertTrue(clearRep.hasAlpha)
+        try XCTUnwrap(clearRep.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: clear))
     }
 
     static func zurs() -> [ChatZur] {
@@ -79,6 +92,7 @@ final class ChatNoteShotTests: XCTestCase {
         guard let dir = ProcessInfo.processInfo.environment["ZURAFA_SHOTS"] else { throw XCTSkip("set ZURAFA_SHOTS to render") }
         try Self.writeShot()
         let shotData = try Data(contentsOf: URL(fileURLWithPath: Self.shot)).base64EncodedString()
+        let clearData = try Data(contentsOf: URL(fileURLWithPath: Self.clear)).base64EncodedString()
         let env = ProcessInfo.processInfo.environment
         let web = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../web").standardizedFileURL
         let app = env["ZURAFA_APP_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
@@ -96,14 +110,14 @@ final class ChatNoteShotTests: XCTestCase {
         ZurafaChat.setup({ icon: () => document.createElement('span'), glyph: () => document.createElement('span') });
         const zur = { reshiram: '#f2853a', victini: '#e5484d', latias: '#46a758' };
         // As the Windows host's pasteThumb: the daemon's ui.paste_thumb, which fails for a paste the Mac deleted.
-        const pasteThumb = async (p) => { if (p.includes('gone')) throw new Error('gone'); return { data: '\(shotData)', mime: 'image/png' }; };
-        // As the Windows host's noteZur gives one: the pixel avatar on a 12×12 canvas, drawn light for its tile (here a stand-in).
+        const pasteThumb = async (p) => { if (p.includes('gone')) throw new Error('gone'); return { data: p.includes('clear') ? '\(clearData)' : '\(shotData)', mime: 'image/png' }; };
+        // As the Windows host's noteZur gives one: the pixel avatar on a 12×12 canvas, freestanding (here a stand-in).
         function noteZur(from) {
           const z = zur[from.replace(/@.*/, '')];
           if (!z) return null;
           const px = document.createElement('canvas'), g = px.getContext('2d');
           px.width = px.height = 12;
-          g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(2, 1, 8, 10); g.fillStyle = '#f7f3ef'; g.fillRect(3, 2, 6, 8); g.fillStyle = '#1f1f29'; g.fillRect(4, 5, 1, 1); g.fillRect(7, 5, 1, 1);
+          g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(2, 1, 8, 10); g.fillStyle = z; g.fillRect(3, 2, 6, 8); g.fillStyle = '#f5f5f5'; g.fillRect(4, 4, 2, 2); g.fillRect(7, 4, 2, 2); g.fillStyle = '#1f1f29'; g.fillRect(4, 5, 1, 1); g.fillRect(7, 5, 1, 1);
           return { face: px, color: z };
         }
         function render(scheme) {
@@ -124,7 +138,7 @@ final class ChatNoteShotTests: XCTestCase {
         }
         </script></body></html>
         """.write(to: page, atomically: true, encoding: .utf8)
-        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 900))
+        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 1400))
         let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = view
         view.loadFileURL(page, allowingReadAccessTo: URL(fileURLWithPath: "/"))

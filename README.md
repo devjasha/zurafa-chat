@@ -50,7 +50,7 @@ and put its `box` in the page. The host:
   prompt `prompt` only. `optionWarning` puts a warning under an option (Codex's "always"). Without them, Deny and
   Allow; plain Enter never approves.
 - optionally `faces()`: more Zur names whose notes in the chat show their face (`zurFace`), as on the Mac `chatFaces`
-- optionally `noteZur(from)`: a note sender's pixel avatar as a 12×12 canvas drawn light (for its tile) and its colour,
+- optionally `noteZur(from)`: a note sender's pixel avatar as a 12×12 canvas (shown freestanding) and its colour,
   `{ face, color }`, or null for a sender that is no Zur
 - optionally `openPane(pane)`: shows a pane; an approval note's Review button opens it (nothing is answered from the note)
 - optionally `pasteThumb(path, max)`: a sent screenshot as `{ data, mime }` (base64), the daemon's `ui.paste_thumb`;

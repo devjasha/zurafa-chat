@@ -508,7 +508,7 @@ class Chat {
    *  opens on a compaction's summary. A note about how a turn went is one quiet line (a click opens what it said; an
    *  approval gets Review, `host.openPane(pane)`, which opens the pane and its own card); a note with words is an incoming
    *  bubble with the sender's face, three lines until a click. `host.noteZur(from)`: the sender's pixel avatar as a canvas
-   *  (`face`, drawn light for a tile) and colour (#rrggbb), or null for a sender that is no Zur. */
+   *  (`face`, freestanding) and colour (#rrggbb), or null for a sender that is no Zur. */
   user(n, id, at) {
     if (n.kind === 'user') return add(el('div', `bubble${n.images.length ? ' img' : ''}`), n.images.length && this.shots(n.images), n.text && el('div', 't', n.text));
     const open = !!this.open.get(id);
@@ -521,7 +521,6 @@ class Chat {
     }
     const zur = this.host.noteZur?.(n.from), name = n.from.replace(/@[^@]*$/, '') || n.from, status = M.noteStatus(n.text);
     const face = add(el('span', 'nf'), zur?.face || name[0]?.toUpperCase());
-    if (zur?.color) face.style.setProperty('--c', zur.color); else face.classList.add('anon');
     if (status) {
       const time = at && !isNaN(Date.parse(at)) ? new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
       const row = el('div', `nev ${status.kind}${open ? ' open' : ''}`), h = el(status.detail ? 'button' : 'div', 'h'), chv = status.detail && app.icon('chev', 8, 2);

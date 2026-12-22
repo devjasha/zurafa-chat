@@ -1,7 +1,8 @@
 import SwiftUI
 
 // Notes another Zur or a crew agent sent, which Zurafa typed in as user messages, read like a group chat: how a turn
-// went is one quiet line (`NoteEvent`), a note with words an incoming bubble with the sender's face (`NoteBubble`).
+// went is one quiet line (`NoteEvent`), a note with words an incoming bubble with the sender's face (`NoteBubble`),
+// the pixel avatar standing free.
 // Colour only where it matters: an approval's verb in orange, an error's in red. `size` is the chat's text size
 // (12 on the Mac, 15 on the iPhone).
 
@@ -114,17 +115,17 @@ public struct NoteBubble: View {
     }
 }
 
-/// The sender's pixel avatar as a tile; a sender with no Zur behind it (a crew pane) gets its initial on a grey tile.
+/// The sender's pixel avatar, freestanding; a sender with no Zur behind it (a crew pane) gets its initial.
 struct NoteFace: View {
     let name: String
     let pixel: (avatar: String, color: String)?
     var body: some View {
         if let pixel {
-            PixelAvatarTile(avatar: pixel.avatar, color: pixel.color)
+            PixelAvatarView(avatar: pixel.avatar, color: pixel.color)
         } else {
             GeometryReader { g in
-                RoundedRectangle(cornerRadius: g.size.width * 0.28, style: .continuous).fill(noteInk.opacity(0.12))
-                    .overlay(Text(name.prefix(1).uppercased()).font(.system(size: g.size.width * 0.55, weight: .semibold)).foregroundStyle(noteSoft))
+                Text(name.prefix(1).uppercased()).font(.system(size: g.size.width * 0.7, weight: .semibold)).foregroundStyle(noteSoft)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .accessibilityHidden(true)
         }
