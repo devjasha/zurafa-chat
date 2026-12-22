@@ -45,7 +45,7 @@ public struct SentShots: View {
                     .accessibilityHint("Opens it")
                 } else if gone {
                     Label("Screenshot no longer on the Mac", systemImage: "photo")
-                        .font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                        .font(.footnote).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 10).padding(.vertical, 8)
                         .frame(width: size.width, alignment: .leading)
                         .background(Color.gray.opacity(0.15), in: shape)
