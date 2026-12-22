@@ -190,9 +190,49 @@ public func userNotes(_ text: String) -> [UserNote] {
     return out + typed(bare[at...])
 }
 
-/// What the user typed, its screenshot lines taken out; nothing when that leaves nothing.
+/// A note about how another agent's turn went, which the chat shows as one line: zurafa-orch's own notes,
+/// "finished its turn: WORDS", "is blocked (KIND)", "is waiting on a dialog on its device", "hit an error: WORDS",
+/// "exited (exit N)", each maybe ending "; see zurafa read PANE".
+public struct NoteStatus: Equatable {
+    public enum Kind: String { case finished, blocked, error, exited }
+    public var kind: Kind
+    /// What happened, as the line says it: "finished its turn", "needs approval", "hit an error".
+    public var verb: String
+    /// What the agent last said, or the error; shown when the line opens. Empty for none.
+    public var detail = ""
+    /// The pane it is about, which Review opens.
+    public var pane: String?
+}
+
+/// The status line a note's text is, or nil for a note with words of its own (a bubble).
+public func noteStatus(_ text: String) -> NoteStatus? {
+    var t = text.trimmingCharacters(in: .whitespacesAndNewlines), pane: String?
+    if let m = t.firstMatch(of: #/;\s*see zurafa read (\S+)$/#) { pane = String(m.1); t = String(t[..<m.range.lowerBound]) }
+    func after(_ prefix: String) -> String? {
+        guard t.hasPrefix(prefix) else { return nil }
+        let rest = t.dropFirst(prefix.count)
+        return rest.isEmpty ? "" : rest.hasPrefix(": ") ? String(rest.dropFirst(2)) : nil
+    }
+    if let d = after("finished its turn") { return NoteStatus(kind: .finished, verb: "finished its turn", detail: d, pane: pane) }
+    if let d = after("hit an error") { return NoteStatus(kind: .error, verb: "hit an error", detail: d, pane: pane) }
+    if let m = t.wholeMatch(of: #/is blocked \(([^)]*)\)/#) {
+        return NoteStatus(kind: .blocked, verb: m.1 == "permission" ? "needs approval" : "is waiting for you", pane: pane)
+    }
+    if t == "is waiting on a dialog on its device" { return NoteStatus(kind: .blocked, verb: "is waiting on a dialog", pane: pane) }
+    if t.wholeMatch(of: #/exited(?: \(exit -?\d+\))?/#) != nil { return NoteStatus(kind: .exited, verb: t, pane: pane) }
+    return nil
+}
+
+/// What the user typed, its screenshots taken out (whole lines, or tokens leading the first line); nothing when that
+/// leaves nothing.
 private func typed(_ s: Substring) -> [UserNote] {
     var images: [String] = []
+    var s = s.drop { $0.isWhitespace }
+    // "@/abs/path/zurafa-paste-….png" tokens: the iPhone put them ahead of the text on one line.
+    while let m = s.prefixMatch(of: #/@((?:\/|[A-Za-z]:[\\\/])\S*[\\\/]zurafa-paste-[^\\\/\s]*\.(?:png|jpe?g))(?=\s|$)/#) {
+        images.append(String(m.1))
+        s = s[m.range.upperBound...].drop { $0 == " " || $0 == "\t" }
+    }
     let text = s.split(separator: "\n", omittingEmptySubsequences: false).filter { line in
         guard let m = line.trimmingCharacters(in: .whitespaces).wholeMatch(of: #/@(.+[\\\/]zurafa-paste-[^\\\/]*\.(?:png|jpe?g))/#) else { return true }
         images.append(String(m.1))

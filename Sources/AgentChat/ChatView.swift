@@ -1,4 +1,6 @@
 #if os(macOS)
+import ImageIO
+import QuickLook
 import SwiftUI
 
 /// An agent pane's conversation as a chat, laid out like Monocode: the user's message in a bubble on the
@@ -361,6 +363,8 @@ extension EnvironmentValues {
     @Entry public var chatZurs: [ChatZur] = []
     /// The Zurs whose faces their notes in the chat show, besides `chatZurs`; a note from anyone else shows a dot.
     @Entry public var chatFaces: [ChatZur] = []
+    /// Shows a pane by its id ("t7"): an approval note's Review. Nil: no Review.
+    @Entry public var chatOpenPane: ((String) -> Void)?
 }
 
 /// The agent's brand mark in its brand color.
@@ -404,7 +408,7 @@ public struct TurnView: View, Equatable {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(turn.notes.enumerated()), id: \.offset) { _, note in
                 switch note.kind {
-                case .note: NoteRow(note: note, to: agent.name, at: turn.start)
+                case .note: NoteRow(note: note, at: turn.start)
                 case .summary: SummaryLine(text: note.text)
                 case .user:
                     UserBubble(text: note.text, images: note.images)
@@ -639,11 +643,15 @@ private struct Rail: Shape {
 private struct UserBubble: View {
     let text: String
     var images: [String] = []
+    @State private var looking: URL?
     var body: some View {
         HStack {
             Spacer(minLength: 56)
             VStack(alignment: .leading, spacing: 5) {
-                ForEach(images, id: \.self) { ScreenshotChip(path: $0) }
+                if !images.isEmpty {
+                    SentShots(paths: images, width: 200, load: Self.thumb) { looking = URL(fileURLWithPath: $0) }
+                        .padding(.horizontal, -8).padding(.top, -3)
+                }
                 if !text.isEmpty { Text(text).font(.system(size: 12)).textSelection(.enabled) }
             }
                 .padding(.horizontal, 12).padding(.vertical, 7)
@@ -651,43 +659,36 @@ private struct UserBubble: View {
                 .background(Theme.ink.opacity(0.1), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .frame(maxWidth: 680, alignment: .trailing)
         }
+        .quickLookPreview($looking)
+    }
+
+    /// A pasted screenshot from this Mac's temp folder, at most 400 px (the thumbnail at 2x); nil once it is gone.
+    /// A remote workspace's pastes are on its host: those show as gone too.
+    static func thumb(_ path: String) async -> CGImage? {
+        await Task.detached(priority: .utility) {
+            guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) else { return nil }
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 400, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary)
+        }.value
     }
 }
 
-/// A screenshot pasted into the message, which the agent got as a path.
-private struct ScreenshotChip: View {
-    let path: String
-    var body: some View {
-        Label("Screenshot", systemImage: "photo").font(.system(size: 11)).foregroundStyle(Theme.inkSoft)
-            .padding(.horizontal, 7).padding(.vertical, 3)
-            .background(Theme.ink.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .help(path)
-    }
-}
-
-/// A note another Zur or a crew agent sent (NoteCard), with the sender's picture and its pixel avatar as a
-/// badge; else the pixel avatar; else a dot.
+/// A note another Zur or a crew agent sent: how a turn went as one line, words as a bubble with the sender's face.
+/// "NAME@HOST" is the Zur on that host, else any of that name; anyone else (a crew pane) gets an initial.
 private struct NoteRow: View {
     let note: UserNote
-    let to: String
     let at: Date?
     @Environment(\.chatZurs) private var zurs
     @Environment(\.chatFaces) private var faces
+    @Environment(\.chatOpenPane) private var openPane
 
     var body: some View {
         let zur = ChatZur.sender(note.from, in: faces + zurs)
-        NoteCard(note: note, color: zur?.color, to: to, at: at, size: 12) {
-            if let zur, let photo = zur.photo {
-                Image(nsImage: photo).resizable().scaledToFill().clipShape(Circle())
-                    .overlay(alignment: .topTrailing) {
-                        PixelAvatarView(avatar: zur.avatar, color: zur.color).frame(width: 11, height: 11)
-                            .background(Theme.background, in: RoundedRectangle(cornerRadius: 2)).offset(x: 4, y: -4)
-                    }
-            } else if let zur {
-                PixelAvatarView(avatar: zur.avatar, color: zur.color)
-            } else {
-                NoteDot(color: nil)
-            }
+        let name = noteSender(note.from).name, pixel = zur.map { (avatar: $0.avatar, color: $0.color) }
+        if let status = noteStatus(note.text) {
+            NoteEvent(name: name, status: status, pixel: pixel, at: at, size: 12,
+                      review: status.pane.flatMap { pane in openPane.map { open in { open(pane) } } })
+        } else {
+            NoteBubble(name: name, text: note.text, pixel: pixel, size: 12)
         }
     }
 }

@@ -54,6 +54,9 @@
     const bare = t.replace(/<\/?pasted_content[^>]*>/g, ''), out = [];
     const typed = (s) => {
       const images = [];
+      s = s.replace(/^\s+/, '');
+      // "@/abs/path/zurafa-paste-….png" tokens: the iPhone put them ahead of the text on one line.
+      for (let m; (m = /^@((?:\/|[A-Za-z]:[\\/])\S*[\\/]zurafa-paste-[^\\/\s]*\.(?:png|jpe?g))(?=\s|$)[ \t]*/.exec(s)); s = s.slice(m[0].length)) images.push(m[1]);
       const rest = s.split('\n').filter((l) => { const p = /^@(.+[\\/]zurafa-paste-[^\\/]*\.(?:png|jpe?g))$/.exec(l.trim()); if (p) images.push(p[1]); return !p; }).join('\n').trim();
       if (rest || images.length) out.push({ kind: 'user', text: rest, images });
     };
@@ -66,6 +69,22 @@
     }
     typed(bare.slice(at));
     return out;
+  }
+  /** A note about how another agent's turn went, as the Swift package's noteStatus: `{ kind, verb, detail, pane }` for
+   *  zurafa-orch's own notes ("finished its turn: WORDS", "is blocked (KIND)", "hit an error: WORDS", "exited (exit N)", maybe
+   *  ending "; see zurafa read PANE"), shown as one line; null for a note with words of its own (a bubble). */
+  function noteStatus(text) {
+    let t = (text || '').trim(), pane = null;
+    const see = /;\s*see zurafa read (\S+)$/.exec(t);
+    if (see) { pane = see[1]; t = t.slice(0, see.index); }
+    const after = (p) => !t.startsWith(p) ? null : t.length === p.length ? '' : t.startsWith(': ', p.length) ? t.slice(p.length + 2) : null;
+    let d, m;
+    if ((d = after('finished its turn')) !== null) return { kind: 'finished', verb: 'finished its turn', detail: d, pane };
+    if ((d = after('hit an error')) !== null) return { kind: 'error', verb: 'hit an error', detail: d, pane };
+    if ((m = /^is blocked \(([^)]*)\)$/.exec(t))) return { kind: 'blocked', verb: m[1] === 'permission' ? 'needs approval' : 'is waiting for you', detail: '', pane };
+    if (t === 'is waiting on a dialog on its device') return { kind: 'blocked', verb: 'is waiting on a dialog', detail: '', pane };
+    if (/^exited(?: \(exit -?\d+\))?$/.test(t)) return { kind: 'exited', verb: t, detail: '', pane };
+    return null;
   }
   /** What the agent says, and the calls it makes in between as one group each. */
   function steps(work) {
@@ -140,6 +159,6 @@
   /** What goes to the agent: `@path` of each attached file, then the text, as the Mac's submit. */
   const attachText = (items, text) => [...items.filter((i) => i.path).map((i) => `@${i.path}`), text.trim()].filter(Boolean).join(' ');
   const fileSize = (n) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`);
-  root.ChatModel = { chatLine, newChat, read, rebuild, turns, liveForChat, userNotes, steps, summary, counts, duration, zurTag, approvalKey, pressOption, isAutoMode, attachAdd, attachText, fileSize };
+  root.ChatModel = { chatLine, newChat, read, rebuild, turns, liveForChat, userNotes, noteStatus, steps, summary, counts, duration, zurTag, approvalKey, pressOption, isAutoMode, attachAdd, attachText, fileSize };
   if (typeof module !== 'undefined') module.exports = root.ChatModel;
 })(globalThis);

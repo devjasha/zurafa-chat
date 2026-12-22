@@ -1,89 +1,143 @@
 import SwiftUI
 
-/// A note another Zur or a crew agent sent, which Zurafa typed in as a user message: a card in the sender's
-/// colour, so it reads as neither the user's words nor the agent's. Two lines of it until a click opens it; a
-/// "finished its turn" note is one line. `size` is the chat's text size (12 on the Mac, 15 on the iPhone).
-public struct NoteCard<Face: View>: View {
-    public init(note: UserNote, color: String?, to: String, at: Date?, size: CGFloat, @ViewBuilder face: () -> Face) {
-        (self.note, self.to, self.at, self.size, self.face) = (note, to, at, size, face())
-        rgb = PixelAvatar.rgb(color)
+// Notes another Zur or a crew agent sent, which Zurafa typed in as user messages, read like a group chat: how a turn
+// went is one quiet line (`NoteEvent`), a note with words an incoming bubble with the sender's face (`NoteBubble`).
+// Colour only where it matters: an approval's verb in orange, an error's in red. `size` is the chat's text size
+// (12 on the Mac, 15 on the iPhone).
+
+/// "🐧 Reshiram finished its turn          8:39 ›": a click opens what it said. An approval gets Review, which opens
+/// the pane (and its approval card there); nothing is answered from this line.
+public struct NoteEvent: View {
+    public init(name: String, status: NoteStatus, pixel: (avatar: String, color: String)?, at: Date?, size: CGFloat, review: (() -> Void)? = nil) {
+        (self.name, self.status, self.pixel, self.at, self.size, self.review) = (name, status, pixel, at, size, review)
     }
-    let note: UserNote
-    let rgb: Int
-    let to: String
+    let name: String
+    let status: NoteStatus
+    let pixel: (avatar: String, color: String)?
     let at: Date?
     let size: CGFloat
-    let face: Face
+    let review: (() -> Void)?
     @State private var open = false
+    @ScaledMetric private var scale: CGFloat = 1
+
+    public var body: some View {
+        let s = size * scale, face = 18 * scale
+        let opens = !status.detail.isEmpty
+        let verb: Color = switch status.kind { case .blocked: .orange; case .error: .red; default: noteSoft }
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 7) {
+                Button { if opens { withAnimation(.snappy) { open.toggle() } } } label: {
+                    HStack(spacing: 7) {
+                        NoteFace(name: name, pixel: pixel).frame(width: face, height: face)
+                        Text(name).fontWeight(.semibold).foregroundStyle(noteInk).layoutPriority(1)
+                        Text(status.verb).foregroundStyle(verb)
+                        Spacer(minLength: 4)
+                        if let at { Text(at, format: .dateTime.hour().minute()).font(.system(size: s * 0.86)) }
+                        if opens {
+                            Image(systemName: "chevron.right").font(.system(size: s * 0.7, weight: .semibold)).rotationEffect(.degrees(open ? 90 : 0))
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if status.kind == .blocked, let review {
+                    Button("Review", action: review)
+                        .buttonStyle(.plain)
+                        .font(.system(size: s * 0.9, weight: .semibold)).foregroundStyle(.black.opacity(0.85))
+                        .padding(.horizontal, 10).padding(.vertical, 3)
+                        .background(Color.orange, in: Capsule())
+                }
+            }
+            .font(.system(size: s * 0.96)).foregroundStyle(noteSoft).lineLimit(1)
+            if open {
+                Text(status.detail).font(.system(size: s * 0.96)).foregroundStyle(noteSoft)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    .padding(.leading, face + 7)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(name) \(status.verb)" + (status.detail.isEmpty ? "" : ": \(status.detail)"))
+    }
+}
+
+/// A note with words: an incoming bubble in the chat's own bubble colour, the sender's face at its bottom left and its
+/// name above in its colour. Three lines until More opens it.
+public struct NoteBubble: View {
+    public init(name: String, text: String, pixel: (avatar: String, color: String)?, size: CGFloat) {
+        (self.name, self.text, self.pixel, self.size) = (name, text, pixel, size)
+    }
+    let name: String
+    let text: String
+    let pixel: (avatar: String, color: String)?
+    let size: CGFloat
+    @State private var open = false
+    /// The text is longer than three lines: More shows, and a click opens it.
+    @State private var long = false
+    @State private var full: CGFloat = 0
+    @State private var shown: CGFloat = 0
     @ScaledMetric private var scale: CGFloat = 1
     @Environment(\.colorScheme) private var scheme
 
     public var body: some View {
-        let tint = PixelAvatar.shade("m", rgb: rgb)!
-        // The name and labels in a shade that reads on the tint: darker in light mode, lighter in dark.
-        let ink = PixelAvatar.shade(scheme == .dark ? "l" : "d", rgb: rgb)!
-        let s = size * scale, face = s * 2, pad = face + 7
-        let finished = note.text.hasPrefix("finished its turn")
-        let time = at.map { $0.formatted(date: .omitted, time: .shortened) }
-        let name = noteSender(note.from).name
-        // shortcut: guesses the clamp from the length (about 2 lines on a Mac chat, or an iPhone); measure it if it misleads.
-        let long = note.text.count > (size >= 15 ? 70 : 120) || note.text.contains("\n")
-        Button { withAnimation(.snappy) { open.toggle() } } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 7) {
-                    self.face.frame(width: face, height: face)
-                        .overlay(Circle().strokeBorder(tint, lineWidth: 1.5).padding(-1))
-                    Text(name).font(.system(size: s * 1.04, weight: .semibold)).foregroundStyle(ink).lineLimit(1).layoutPriority(1)
-                    if finished && !open {
-                        Text(["finished its turn", time].compactMap { $0 }.joined(separator: " · ")).lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text("Show").fontWeight(.semibold).foregroundStyle(ink)
-                    } else {
-                        Text("NOTE").font(.system(size: s * 0.8, weight: .semibold)).kerning(0.4).foregroundStyle(ink)
-                            .padding(.horizontal, 5).padding(.vertical, 1)
-                            .background(tint.opacity(0.18), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        Text((["→ \(to)"] + [time].compactMap { $0 }).joined(separator: " · ")).lineLimit(1)
-                        Spacer(minLength: 0)
+        let s = size * scale, face = 26 * scale
+        // The name in a shade of its colour that reads on the background: lighter in dark mode, darker in light.
+        let tint = pixel.map { PixelAvatar.shade(scheme == .dark ? "l" : "d", rgb: PixelAvatar.rgb($0.color))! } ?? noteSoft
+        HStack(alignment: .bottom, spacing: 8) {
+            NoteFace(name: name, pixel: pixel).frame(width: face, height: face)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.system(size: s * 0.85, weight: .semibold)).foregroundStyle(tint).lineLimit(1).padding(.leading, 12)
+                Button { if long { withAnimation(.snappy) { open.toggle() } } } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(text).font(.system(size: s)).foregroundStyle(noteInk)
+                            .lineLimit(open ? nil : 3).multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            // Measured: the whole text, laid out hidden at the same width, against the three lines shown.
+                            .background(alignment: .topLeading) {
+                                Text(text).font(.system(size: s)).fixedSize(horizontal: false, vertical: true).hidden()
+                                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { full = $0 }
+                            }
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shown = $0 }
+                            .onChange(of: full + shown) { if !open { long = full > shown + 1 } }
+                        if long && !open { Text("More").font(.system(size: s * 0.86)).foregroundStyle(noteSoft) }
                     }
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(noteBubble, in: UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 6, bottomTrailingRadius: 18, topTrailingRadius: 18, style: .continuous))
+                    .contentShape(Rectangle())
                 }
-                .font(.system(size: s * 0.96)).foregroundStyle(noteSoft)
-                if !finished || open {
-                    Text(note.text).font(.system(size: s)).foregroundStyle(noteInk)
-                        .lineLimit(open ? nil : 2).multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.leading, pad)
-                    if long && !open {
-                        Text("Show all").font(.system(size: s * 0.92, weight: .semibold)).foregroundStyle(ink).padding(.leading, pad)
-                    }
-                }
+                .buttonStyle(.plain)
             }
-            .padding(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 10))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(tint.opacity(scheme == .dark ? 0.14 : 0.09))
-            .overlay(alignment: .leading) { tint.frame(width: 3) }
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(tint.opacity(0.22), lineWidth: 1))
-            .contentShape(Rectangle())
+            Spacer(minLength: 40)
         }
-        .buttonStyle(.plain)
-        .padding(.trailing, 22)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Note from \(name): \(note.text)")
-        .accessibilityHint(open ? "Shows less" : "Shows the whole note")
+        .accessibilityLabel("Note from \(name): \(text)")
+        .accessibilityHint(long ? (open ? "Shows less" : "Shows the whole note") : "")
+    }
+}
+
+/// The sender's pixel avatar as a tile; a sender with no Zur behind it (a crew pane) gets its initial on a grey tile.
+struct NoteFace: View {
+    let name: String
+    let pixel: (avatar: String, color: String)?
+    var body: some View {
+        if let pixel {
+            PixelAvatarTile(avatar: pixel.avatar, color: pixel.color)
+        } else {
+            GeometryReader { g in
+                RoundedRectangle(cornerRadius: g.size.width * 0.28, style: .continuous).fill(noteInk.opacity(0.12))
+                    .overlay(Text(name.prefix(1).uppercased()).font(.system(size: g.size.width * 0.55, weight: .semibold)).foregroundStyle(noteSoft))
+            }
+            .accessibilityHidden(true)
+        }
     }
 }
 
 #if os(macOS)
 private var noteInk: Color { Theme.ink }
 private var noteSoft: Color { Theme.inkSoft }
+/// The same fill as the user's bubble (ChatView's UserBubble).
+private var noteBubble: Color { Theme.ink.opacity(0.1) }
 #else
 private var noteInk: Color { .primary }
 private var noteSoft: Color { .secondary }
+private var noteBubble: Color { Color.primary.opacity(0.1) }
 #endif
-
-/// A note's sender with no Zur behind it (a crew pane): a dot in the card's colour.
-public struct NoteDot: View {
-    public init(color: String?) { rgb = PixelAvatar.rgb(color) }
-    let rgb: Int
-    public var body: some View { Circle().fill(PixelAvatar.shade("m", rgb: rgb)!).frame(width: 8, height: 8).frame(maxWidth: .infinity, maxHeight: .infinity) }
-}

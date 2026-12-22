@@ -255,7 +255,7 @@ public struct PixelAvatarView: View {
     public var body: some View {
         let art = PixelAvatar.of(avatar)
         let rgb = PixelAvatar.rgb(color)
-        Canvas { ctx, size in
+        return Canvas { ctx, size in
             let cell = min(size.width, size.height) / 12
             var paths: [Character: Path] = [:]
             for (y, row) in art.rows.enumerated() {
@@ -265,6 +265,41 @@ public struct PixelAvatarView: View {
             }
             for (c, path) in paths {
                 if let shade = PixelAvatar.shade(c, rgb: rgb) { ctx.fill(path, with: .color(shade), style: FillStyle(antialiased: false)) }
+            }
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .accessibilityLabel(art.title)
+    }
+}
+
+/// The avatar as a tile, as small rows show it (16–26 pt): the sprite in light tints on a squircle of its colour, so every
+/// face has the same shape and the colour does the identifying.
+public struct PixelAvatarTile: View {
+    public init(avatar: String?, color: String?) { (self.avatar, self.color) = (avatar, color) }
+    public let avatar: String?
+    public let color: String?
+    @Environment(\.colorScheme) private var scheme
+    public var body: some View {
+        let art = PixelAvatar.of(avatar), rgb = PixelAvatar.rgb(color), dark = scheme == .dark
+        func mix(_ to: Double, _ t: Double) -> Color {
+            let p = [16, 8, 0].map { Double((rgb >> $0) & 0xFF) / 255 }.map { $0 + (to - $0) * t }
+            return Color(red: p[0], green: p[1], blue: p[2])
+        }
+        // On the tile the sprite is drawn light: the outline in the colour's dark, the body almost white.
+        let light: [Character: Color] = ["o": mix(0, 0.55), "d": mix(1, 0.6), "m": mix(1, 0.92), "l": mix(1, 0.75)]
+        return Canvas { ctx, size in
+            let side = min(size.width, size.height), inset = side * 0.14, cell = (side - 2 * inset) / 12
+            let tile = Path(roundedRect: CGRect(x: 0, y: 0, width: side, height: side), cornerRadius: side * 0.28, style: .continuous)
+            ctx.fill(tile, with: .linearGradient(Gradient(colors: [mix(1, dark ? 0.15 : 0.55), mix(dark ? 0 : 1, 0.25)]), startPoint: .zero, endPoint: CGPoint(x: 0, y: side)))
+            ctx.stroke(tile, with: .color(.white.opacity(dark ? 0.18 : 0.5)), lineWidth: 0.75)
+            var paths: [Character: Path] = [:]
+            for (y, row) in art.rows.enumerated() {
+                for (x, c) in row.enumerated() where c != "." {
+                    paths[c, default: Path()].addRect(CGRect(x: inset + CGFloat(x) * cell, y: inset + CGFloat(y) * cell, width: cell, height: cell))
+                }
+            }
+            for (c, path) in paths {
+                if let shade = light[c] ?? PixelAvatar.shade(c, rgb: rgb) { ctx.fill(path, with: .color(shade), style: FillStyle(antialiased: false)) }
             }
         }
         .aspectRatio(1, contentMode: .fit)
