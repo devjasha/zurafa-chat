@@ -115,11 +115,53 @@ public struct NoteBubble: View {
     }
 }
 
+/// A note inside the lead's work fold (variant C: the report is a step of the round it started). A status note is its
+/// `NoteEvent` line; words are "🐧 reshiram: WORDS", two lines until a click opens them; a repeat (`ChatTurn.repeats`)
+/// is "✓ 🐧 reshiram finished its turn · same report".
+public struct NoteStep: View {
+    public init(note: UserNote, repeats: Bool, pixel: (avatar: String, color: String)?, size: CGFloat, review: ((String) -> Void)? = nil) {
+        (self.note, self.repeats, self.pixel, self.size, self.review) = (note, repeats, pixel, size, review)
+    }
+    let note: UserNote
+    let repeats: Bool
+    let pixel: (avatar: String, color: String)?
+    let size: CGFloat
+    let review: ((String) -> Void)?
+    @State private var open = false
+    @ScaledMetric private var scale: CGFloat = 1
+
+    public var body: some View {
+        let s = size * scale, face = 16 * scale, name = noteSender(note.from).name, status = noteStatus(note.text)
+        if let status, !repeats {
+            NoteEvent(name: name, status: status, pixel: pixel, at: nil, size: size, review: status.pane.flatMap { pane in review.map { r in { r(pane) } } })
+        } else {
+            let words = repeats ? " \(status?.verb ?? "said it again") · same report" : ": \(note.text)"
+            Button { if !repeats { withAnimation(.snappy) { open.toggle() } } } label: {
+                HStack(alignment: .top, spacing: 6) {
+                    if repeats {
+                        Image(systemName: "checkmark").font(.system(size: s * 0.75, weight: .bold)).foregroundStyle(noteSoft).frame(height: face)
+                    }
+                    NoteFace(name: name, pixel: pixel).frame(width: face, height: face)
+                    Text("\(Text(name).fontWeight(.semibold).foregroundStyle(noteInk))\(words)")
+                        .font(.system(size: s * 0.96)).foregroundStyle(noteSoft)
+                        .lineLimit(open ? nil : repeats ? 1 : 2).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(repeats ? "\(name) \(status?.verb ?? "said it again"), the same report" : "Report from \(name): \(note.text)")
+        }
+    }
+}
+
 /// The sender's pixel avatar, freestanding; a sender with no Zur behind it (a crew pane) gets its initial.
-struct NoteFace: View {
+public struct NoteFace: View {
+    public init(name: String, pixel: (avatar: String, color: String)?) { (self.name, self.pixel) = (name, pixel) }
     let name: String
     let pixel: (avatar: String, color: String)?
-    var body: some View {
+    public var body: some View {
         if let pixel {
             PixelAvatarView(avatar: pixel.avatar, color: pixel.color)
         } else {

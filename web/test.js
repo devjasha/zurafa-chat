@@ -227,3 +227,42 @@ test('an answer arrives: blocks rise one after another, the work folds after it,
   assert.deepEqual([motion.morph, motion.fold, motion.ease], [300, 200, 'cubic-bezier(0.2, 0.8, 0.2, 1)']);
   assert.ok(motion.lastStart + motion.block <= motion.morph + motion.fold, 'the answer is in before the work has folded');
 });
+
+// Variant C and the repeat rule (Fix 2): the same cases as CrewReportTests.swift.
+test('crew reports', () => {
+  const z = (from, body) => `<zurafa from="${from}">${body}</zurafa>`, report = 'Dictation redesign started: t32 on dictation-redesign.';
+  const u = (id, text, at) => ({ kind: 'user', id, text, at: `2026-12-23T15:${at}.000Z` }), a = (id, text, at) => ({ kind: 'assistant', id, text, at: `2026-12-23T15:${at}.000Z` });
+  const first = [u('u1', z('captain reshiram', report), '00:00'), a('a1', 'Started.', '00:02')];
+
+  // A report opens the lead's fold as its first step.
+  let t = M.turns([u('u1', z('captain reshiram', report), '00:00'), { kind: 'tool', id: 'c1', tool: 'Read', at: '2026-12-23T15:00:01.000Z' }, a('a1', 'Started.', '00:02')], false);
+  assert.deepEqual(M.foldSteps(t[0]).map((s) => s.note?.text ?? s.length), [report, 1]);
+  assert.equal(M.foldSteps(t[0])[0].id, 'u1#0');
+  assert.deepEqual(M.foldTitle(t[0], 'giratina', '2s'), { head: 'giratina · Report from', from: 'reshiram', tail: ' · 2s' });
+  assert.equal(M.joinedLabel(t[0]), null);
+
+  // Finished with the same report (cut at 400 with …) joins the round before as a checkmark; its answer is a step.
+  t = M.turns([...first, u('u2', z('t33 zur: reshiram', 'finished its turn: Dictation redesign started: t32…; see zurafa read t33'), '01:00'), a('a2', 'Nothing new.', '01:03')], false);
+  assert.equal(t.length, 1);
+  assert.equal(t[0].answer.text, 'Started.');
+  assert.equal(M.joinedLabel(t[0]), '+1 report');
+  assert.deepEqual(M.foldSteps(t[0]).map((s) => (s.note ? s.repeats : s[0].text)), [false, true, 'Nothing new.']);
+
+  // The same words again and an empty finish are repeats.
+  t = M.turns([...first, u('u2', z('captain reshiram', 'Dictation  redesign\nstarted: t32 on dictation-redesign.') + z('t33 zur: reshiram', 'finished its turn; see zurafa read t33'), '05:00'), a('a2', 'Nothing new.', '05:03')], false);
+  assert.deepEqual([t.length, t[0].joined, [...t[0].repeats]], [1, 1, ['u2#0', 'u2#1']]);
+
+  // New words, another sender, or more than 10 minutes: no repeat.
+  for (const [later, at] of [[z('t33 zur: reshiram', 'finished its turn: Dictation merged, 40 tests pass.'), '01:00'], [z('captain victini', report), '01:00'], [z('captain reshiram', report), '10:01']]) {
+    t = M.turns([...first, u('u2', later, at), a('a2', 'Merged.', '10:03')], false);
+    assert.deepEqual([t.length, t[1].repeats.size], [2, 0], later);
+  }
+
+  // Typed words, blocked and error notes never join or repeat.
+  const blocked = z('t33 zur: reshiram', 'is blocked (permission); see zurafa read t33');
+  t = M.turns([...first, u('u2', `${z('captain reshiram', report)}\nwhat about this?`, '01:00'), a('a2', 'This.', '01:02'), u('u3', blocked, '02:00'), a('a3', 'Approve it.', '02:02'), u('u4', blocked, '03:00'), a('a4', 'Still.', '03:02')], false);
+  assert.equal(t.length, 4);
+  assert.deepEqual([...t[1].repeats], ['u2#0']);
+  assert.deepEqual(M.foldSteps(t[2]).filter((s) => s.note), [], 'blocked stays a line of its own, with Review');
+  assert.equal(M.foldTitle(t[2], 'giratina', '2s').head, 'giratina worked for 2s');
+});

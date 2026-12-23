@@ -475,25 +475,28 @@ class Chat {
   toggle(id, fallback) { this.open.set(id, !(this.open.get(id) ?? fallback)); this.draw(); }
   turn(t, last) {
     const m = this.meta, live = last && this.held, box = el('div', 'turn');
-    if (t.notes) box.append(...t.notes.map((n, i) => { const b = this.user(n, `n:${t.id}:${i}`, t.user?.at); return n.kind === 'user' ? appear(b, t.user, 'rise', motion.user) : b; }));
-    const time = (x) => (x ? Date.parse(x) : NaN), start = time(t.user?.at || t.work[0]?.at);
-    if (live || t.work.length) {
-      const shown = this.open.get(t.id) ?? live, f = el('button', `fold${shown && t.work.length ? ' open' : ''}`), mk = el('span', 'mk');
+    // Notes from other agents are steps of the fold below (M.foldSteps); blocked and error notes stay lines of their own.
+    if (t.notes) box.append(...t.notes.flatMap((n, i) => { if (M.inFold(n)) return []; const b = this.user(n, `n:${t.id}:${i}`, t.user?.at); return [n.kind === 'user' ? appear(b, t.user, 'rise', motion.user) : b]; }));
+    const time = (x) => (x ? Date.parse(x) : NaN), start = time(t.user?.at || t.work[0]?.at), steps = M.foldSteps(t);
+    if (live || steps.length) {
+      const shown = this.open.get(t.id) ?? live, f = el('button', `fold${shown && steps.length ? ' open' : ''}`), mk = el('span', 'mk');
       const mark = live ? app.icon('spark', 14) : app.glyph(m.program, 13);
       if (live) mark.setAttribute('class', `star${m.state === 'blocked' ? ' wait' : ''}`);
       const chv = app.icon('chev', 10, 2); chv.setAttribute('class', 'chv');
-      add(mk, mark, t.work.length && chv);
+      add(mk, mark, steps.length && chv);
       const end = Math.max(...[...t.work, t.answer].filter(Boolean).map((i) => time(i.end || i.at)).filter((x) => x));
-      const text = live ? (m.state === 'blocked' ? m.record?.msg || 'Waiting for you' : start ? `${m.agentName} working for ${M.duration(Date.now() - start)}` : `${m.agentName} working…`)
-        : end > start ? `${m.agentName} worked for ${M.duration(end - start)}` : `${m.agentName} worked · ${t.work.length} steps`;
+      const title = M.foldTitle(t, m.agentName, end > start ? M.duration(end - start) : null), badge = M.joinedLabel(t);
+      const text = live ? (m.state === 'blocked' ? m.record?.msg || 'Waiting for you' : start ? `${m.agentName} working for ${M.duration(Date.now() - start)}` : `${m.agentName} working…`) : title.head;
       const label = el('span', live ? 'shimmer' : '', text);
       if (live && m.state !== 'blocked' && start) { label.classList.add('clock'); label.start = start; }
       f.append(mk, label);
-      f.disabled = !t.work.length;
+      if (!live && title.from) f.append(add(el('span', 'nf'), this.host.noteZur?.(title.from)?.face || title.from[0].toUpperCase()), el('span', '', title.from + title.tail));
+      if (!live && badge) f.append(el('span', 'badge', badge));
+      f.disabled = !steps.length;
       f.setAttribute('aria-expanded', shown);
       f.onclick = () => this.toggle(t.id, live);
       box.append(f);
-      if (shown && t.work.length) box.append(add(el('div', 'work'), ...M.steps(t.work).map((s) => this.step(s, live))));
+      if (shown && steps.length) box.append(add(el('div', 'work'), ...steps.map((s) => (s.note ? this.noteStep(s) : this.step(s, live)))));
     }
     if (t.answer) {
       const a = el('div', 'answer'), foot = el('div', 'meta'), at = time(t.answer.at);
@@ -557,6 +560,19 @@ class Chat {
     // "More" only when the three lines cut it, measured once the redraw has put it in the page.
     queueMicrotask(() => bb.classList.toggle('long', open || t.scrollHeight > t.clientHeight + 1));
     return add(row, face, add(el('div', 'col'), nm, bb));
+  }
+  /** A note in the lead's work fold: a status note is its quiet line, words "🐧 reshiram: WORDS" (two lines until a click), a
+   *  repeat "✓ 🐧 reshiram finished its turn · same report". */
+  noteStep(s) {
+    const n = s.note, status = M.noteStatus(n.text), box = el('div', 'step');
+    if (status && !s.repeats) return add(box, this.user(n, `n:${s.id}`));
+    const id = `n:${s.id}`, open = !!this.open.get(id), zur = this.host.noteZur?.(n.from), name = n.from.replace(/@[^@]*$/, '') || n.from;
+    const b = el(s.repeats ? 'div' : 'button', `nline${s.repeats ? ' rep' : ''}${open ? ' open' : ''}`);
+    const words = s.repeats ? ` ${status?.verb || 'said it again'} · same report` : `: ${n.text}`;
+    add(b, s.repeats && el('span', 'ck', '✓'), add(el('span', 'nf'), zur?.face || name[0]?.toUpperCase()), add(el('span', 't'), el('b', '', name), words));
+    if (!s.repeats) { b.onclick = () => this.toggle(id, false); b.setAttribute('aria-expanded', open); }
+    b.setAttribute('aria-label', s.repeats ? `${name} ${status?.verb || 'said it again'}, the same report` : `Report from ${name}: ${n.text}`);
+    return add(box, b);
   }
   /** A message's screenshots, from `host.pasteThumb(path, max)` (the daemon's ui.paste_thumb): one wide, several in two
    *  columns; a click shows it whole. One the Mac no longer has is a quiet placeholder. */

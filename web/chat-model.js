@@ -40,8 +40,55 @@
       out[out.length - 1].work.push(i);
     }
     out.forEach((t, n) => { if (!(live && n === out.length - 1) && t.work.at(-1)?.kind === 'assistant') t.answer = t.work.pop(); });
+    return joinRepeats(out);
+  }
+  /** A note goes into the lead's work fold (the Swift UserNote.inFold): from another agent, but not a blocked or error line. */
+  const inFold = (n) => n.kind === 'note' && !['blocked', 'error'].includes(noteStatus(n.text)?.kind);
+  /** As the Swift joinRepeats: marks in `t.repeats` ("ITEM#INDEX") the notes that only repeat one from the same sender in the
+   *  last 10 minutes (the same words, or "finished its turn" whose words are empty or begin the sender's report), and joins
+   *  a turn of nothing but repeats to the one before as its work (`t.joined`). Display only; blocked and error never repeat. */
+  function joinRepeats(turns) {
+    const squeeze = (s) => (s || '').replace(/‹/g, '<').split(/\s+/).filter(Boolean).join(' '), out = [], seen = [];
+    for (const t of turns) {
+      t.repeats = new Set(); t.joined = 0;
+      const at = Date.parse(t.user?.at);
+      if (!t.user || isNaN(at)) { out.push(t); continue; }
+      let all = t.notes.length > 0;
+      t.notes.forEach((n, i) => {
+        if (!inFold(n)) { all = false; return; }
+        const status = noteStatus(n.text), text = squeeze(n.text), detail = squeeze(status?.detail).replace(/…$/, '');
+        const repeats = seen.some((s) => s.from === n.from && at - s.at <= 600000 && (s.text === text || (status?.kind === 'finished' && s.words && s.text.startsWith(detail))));
+        if (repeats) t.repeats.add(`${t.user.id}#${i}`); else all = false;
+        seen.push({ from: n.from, text, words: !status, at });
+      });
+      const before = all && out.at(-1);
+      if (before) {
+        before.work.push(t.user, ...t.work, ...(t.answer ? [t.answer] : []));
+        t.repeats.forEach((k) => before.repeats.add(k));
+        before.joined += 1 + t.joined;
+      } else out.push(t);
+    }
     return out;
   }
+  /** The fold's steps (the Swift ChatTurn.steps): the notes that opened the turn and those of joined turns where they came,
+   *  each `{ note, repeats, id }`, and the work as `steps` groups it. */
+  function foldSteps(t) {
+    const notes = (item) => userNotes(item.text).flatMap((n, i) => (inFold(n) ? [{ note: n, repeats: !!t.repeats?.has(`${item.id}#${i}`), id: `${item.id}#${i}` }] : []));
+    const out = t.user ? notes(t.user) : [];
+    let run = [];
+    for (const i of t.work) {
+      if (i.kind === 'user') { out.push(...steps(run), ...notes(i)); run = []; } else run.push(i);
+    }
+    return out.concat(steps(run));
+  }
+  /** The fold's line around the face of the sender whose notes opened the turn (the Swift ChatTurn.foldTitle): `{ head, from,
+   *  tail }`, from null for a turn no note opened. `took` is how long it worked ('2s'), or null. */
+  function foldTitle(t, name, took) {
+    const from = [...new Set((t.notes || []).filter(inFold).map((n) => n.from.replace(/@[^@]*$/, '') || n.from))];
+    if (!from.length) return { head: took ? `${name} worked for ${took}` : t.work.length ? `${name} worked · ${t.work.length} steps` : `${name} worked`, from: null, tail: '' };
+    return { head: `${name} · ${from.length > 1 ? 'Reports' : 'Report'} from`, from: from[0], tail: (from.length > 1 ? ` +${from.length - 1}` : '') + (took ? ` · ${took}` : '') };
+  }
+  const joinedLabel = (t) => (!t.joined ? null : t.joined === 1 ? '+1 report' : `+${t.joined} reports`);
   /** Whether the chat shows the last turn as live (the Swift ChatLog.liveForChat): while the agent works or waits, and for up to
    * 2 s after it stopped (`endedAt`, ms) until its answer is read, so the typing bubble stays until the answer takes its place. */
   const liveForChat = (items, live, endedAt, now = Date.now()) => live || (endedAt > now - 2000 && items.at(-1)?.kind !== 'assistant');
@@ -159,6 +206,6 @@
   /** What goes to the agent: `@path` of each attached file, then the text, as the Mac's submit. */
   const attachText = (items, text) => [...items.filter((i) => i.path).map((i) => `@${i.path}`), text.trim()].filter(Boolean).join(' ');
   const fileSize = (n) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`);
-  root.ChatModel = { chatLine, newChat, read, rebuild, turns, liveForChat, userNotes, noteStatus, steps, summary, counts, duration, zurTag, approvalKey, pressOption, isAutoMode, attachAdd, attachText, fileSize };
+  root.ChatModel = { chatLine, newChat, read, rebuild, turns, inFold, foldSteps, foldTitle, joinedLabel, liveForChat, userNotes, noteStatus, steps, summary, counts, duration, zurTag, approvalKey, pressOption, isAutoMode, attachAdd, attachText, fileSize };
   if (typeof module !== 'undefined') module.exports = root.ChatModel;
 })(globalThis);

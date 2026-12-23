@@ -52,7 +52,7 @@ public struct ChatView: View {
                     Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary).font(.callout)
                 }
                 if live && turns.isEmpty {
-                    FoldLine(agent: m, title: "\(m.name) working…", live: true, open: .constant(false), expandable: false)
+                    FoldLine(agent: m, title: ("\(m.name) working…", nil, ""), live: true, open: .constant(false), expandable: false)
                 }
             }
             .padding(.horizontal, 16).padding(.top, feed.problem != nil || (live && turns.isEmpty) ? 16 : 0)
@@ -390,6 +390,8 @@ public struct TurnView: View, Equatable {
     let answered: Date?
     /// The theme's ink when made, so a theme change still redraws turns that didn't change.
     private let ink = Theme.ink
+    /// Open from the start (shots); nil folds as usual.
+    var opened: Bool?
     @State private var open: Bool?
     @State private var hover = false
     /// Redraws when the fold after the answer starts and ends.
@@ -415,11 +417,12 @@ public struct TurnView: View, Equatable {
         // The work shows while the agent is on it, and folds away once it answered, after the answer grew in.
         let _ = tick
         let after = live ? .none : FoldAfter.phase(answered, still: still)
-        let shown = open ?? (live || after == .held)
+        let shown = open ?? opened ?? (live || after == .held)
         VStack(alignment: .leading, spacing: 8) {
+            let steps = turn.steps
             ForEach(Array(turn.notes.enumerated()), id: \.offset) { _, note in
                 switch note.kind {
-                case .note: NoteRow(note: note, at: turn.start)
+                case .note: if !note.inFold { NoteRow(note: note, at: turn.start) }
                 case .summary: SummaryLine(text: note.text)
                 case .user:
                     UserBubble(text: note.text, images: note.images)
@@ -427,16 +430,15 @@ public struct TurnView: View, Equatable {
                 }
             }
             // With an avatar (Hermes) or a picture (a Zur) every answer shows it, work or not.
-            if live || !turn.work.isEmpty || ((avatar != nil || photo != nil) && turn.answer != nil) {
+            if live || !steps.isEmpty || ((avatar != nil || photo != nil) && turn.answer != nil) {
                 // The work hangs under its line, spacing included, so a fold leaves nothing behind.
                 VStack(alignment: .leading, spacing: 0) {
-                    FoldLine(agent: agent, title: title, live: live, start: turn.start,
-                             open: Binding(get: { shown }, set: { open = $0 }), expandable: !turn.work.isEmpty)
+                    FoldLine(agent: agent, title: turn.foldTitle(agent.name), badge: turn.joinedLabel, live: live, start: turn.start,
+                             open: Binding(get: { shown }, set: { open = $0 }), expandable: !steps.isEmpty)
                     if shown || (open == nil && after == .folding) {
                         // Folded frame by frame, so the chat's bottom anchor follows it.
                         Collapse(shown: shown ? 1 : 0) {
                             VStack(alignment: .leading, spacing: 0) {
-                                let steps = turn.steps
                                 ForEach(Array(steps.enumerated()), id: \.element.id) { i, step in
                                     // The agent's words fade in on their own (WorkRow); tool calls too.
                                     WorkStep(step: step, live: live).equatable()
@@ -492,14 +494,6 @@ public struct TurnView: View, Equatable {
         .task(id: answered) { await FoldAfter.run(answered, still: still) { tick += 1 } }
         .onHover { hover = $0 }
     }
-
-    private var title: String {
-        let name = agent.name
-        guard let start = turn.start, let end = turn.end, end > start else {
-            return turn.work.isEmpty ? "\(name) worked" : "\(name) worked · \(turn.work.count) steps"
-        }
-        return "\(name) worked for \(duration(end.timeIntervalSince(start)))"
-    }
 }
 
 
@@ -515,7 +509,10 @@ extension View {
 /// place of its glyph and a shimmer runs over its clock; when it answers, the star bursts back into the glyph.
 private struct FoldLine: View {
     let agent: ChatAgent
-    let title: String
+    /// Around the face of the agent whose note started the turn, if one did (`ChatTurn.foldTitle`).
+    let title: (head: String, from: String?, tail: String)
+    /// "+1 report": turns joined to this one.
+    var badge: String?
     let live: Bool
     var start: Date?
     @Binding var open: Bool
@@ -524,6 +521,8 @@ private struct FoldLine: View {
     @State private var finished = 0
     @Environment(\.pixelAvatar) private var avatar
     @Environment(\.chatPhoto) private var photo
+    @Environment(\.chatZurs) private var zurs
+    @Environment(\.chatFaces) private var faces
 
     var body: some View {
         Button { if expandable { withAnimation(.easeOut(duration: 0.15)) { open.toggle() } } } label: {
@@ -556,7 +555,18 @@ private struct FoldLine: View {
                     }
                     .shimmer()
                 } else {
-                    Text(title).foregroundStyle(Theme.ink.opacity(hover && expandable ? 0.8 : 0.5))
+                    HStack(spacing: 4) {
+                        Text(title.head)
+                        if let from = title.from {
+                            NoteFace(name: from, pixel: ChatZur.sender(from, in: faces + zurs).map { ($0.avatar, $0.color) }).frame(width: 13, height: 13)
+                            Text(from + title.tail)
+                        }
+                        if let badge {
+                            Text(badge).font(.system(size: 10.5)).padding(.horizontal, 5).padding(.vertical, 1)
+                                .background(Theme.ink.opacity(0.08), in: Capsule())
+                        }
+                    }
+                    .foregroundStyle(Theme.ink.opacity(hover && expandable ? 0.8 : 0.5))
                 }
                 Spacer(minLength: 0)
             }
@@ -714,6 +724,19 @@ private struct NoteRow: View {
     }
 }
 
+/// A note in the lead's work fold, with the sender's face as `NoteRow` finds it.
+private struct FoldNote: View {
+    let note: UserNote
+    let repeats: Bool
+    @Environment(\.chatZurs) private var zurs
+    @Environment(\.chatFaces) private var faces
+    @Environment(\.chatOpenPane) private var openPane
+
+    var body: some View {
+        NoteStep(note: note, repeats: repeats, pixel: ChatZur.sender(note.from, in: faces + zurs).map { ($0.avatar, $0.color) }, size: 12, review: openPane)
+    }
+}
+
 /// The summary a compacted conversation starts with: a divider that opens on it.
 private struct SummaryLine: View {
     let text: String
@@ -749,7 +772,9 @@ private struct WorkStep: View, Equatable {
     static func == (a: Self, b: Self) -> Bool { a.step == b.step && a.live == b.live && a.ink == b.ink }
 
     var body: some View {
-        if step.isTools {
+        if let note = step.note {
+            FoldNote(note: note, repeats: step.repeats)
+        } else if step.isTools {
             VStack(alignment: .leading, spacing: 5) {
                 Button { open.toggle() } label: {
                     HStack(spacing: 6) {

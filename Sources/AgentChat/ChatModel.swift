@@ -120,6 +120,30 @@ public struct ChatTurn: Identifiable, Equatable {
     public var start: Date? { user?.at ?? work.first?.at }
     /// The user message as it reads, in order: notes from other agents, a compaction's summary, what the user typed.
     public var notes: [UserNote] { user.map { userNotes($0.text) } ?? [] }
+    /// Turns joined to this one because their notes only repeated earlier ones (`ChatLog.turns`); their notes, work and
+    /// answer are in `work`.
+    public var joined = 0
+    /// The notes that only repeat one from the same sender in the last 10 minutes, as "ITEM#INDEX" (the user item's id and
+    /// the note's place in its `userNotes`): they show as a checkmark.
+    public var repeats: Set<String> = []
+
+    /// The notes from other agents that open the turn's fold as its first steps: all but blocked and error notes, which
+    /// stay lines of their own (Review).
+    public var reports: [UserNote] { notes.filter(\.inFold) }
+    /// "+1 report": the joined turns, on the fold's line.
+    public var joinedLabel: String? { joined == 0 ? nil : joined == 1 ? "+1 report" : "+\(joined) reports" }
+
+    /// The fold's line, in three parts around the sender, whose face goes between: "giratina worked for 2s", or for a turn
+    /// notes opened, "giratina · Report from" reshiram "· 2s" (with " +1" for more senders).
+    public func foldTitle(_ name: String) -> (head: String, from: String?, tail: String) {
+        let took = start.flatMap { s in end.flatMap { e in e > s ? duration(e.timeIntervalSince(s)) : nil } }
+        var from: [String] = []
+        for n in reports where !from.contains(noteSender(n.from).name) { from.append(noteSender(n.from).name) }
+        guard let first = from.first else {
+            return (took.map { "\(name) worked for \($0)" } ?? (work.isEmpty ? "\(name) worked" : "\(name) worked · \(work.count) steps"), nil, "")
+        }
+        return ("\(name) · \(from.count > 1 ? "Reports" : "Report") from", first, (from.count > 1 ? " +\(from.count - 1)" : "") + (took.map { " · \($0)" } ?? ""))
+    }
 
     /// A file the turn's work changed, with the lines its edits added and removed in all.
     public struct FileChange: Equatable {
@@ -141,16 +165,67 @@ public struct ChatTurn: Identifiable, Equatable {
         }
         return out
     }
-    /// The work as it reads: what the agent says, and the calls it makes in between as one group each.
+    /// The work as it reads: the notes that opened it (and those of joined turns, where they came), what the agent says,
+    /// and the calls it makes in between as one group each.
     public var steps: [ChatStep] {
-        var out: [ChatStep] = []
+        var out = user.map(noteSteps) ?? []
         for item in work {
-            if item.kind == .tool, let last = out.last, last.items[0].kind == .tool { out[out.count - 1].items.append(item) }
+            if item.kind == .user { out += noteSteps(item) }
+            else if item.kind == .tool, let last = out.last, last.items[0].kind == .tool { out[out.count - 1].items.append(item) }
             else { out.append(ChatStep(items: [item])) }
         }
         return out
     }
     public var end: Date? { (work + [answer].compactMap { $0 }).compactMap { $0.end ?? $0.at }.max() }
+
+    private func noteSteps(_ item: ChatItem) -> [ChatStep] {
+        userNotes(item.text).enumerated().compactMap { i, n in
+            n.inFold ? ChatStep(items: [item], note: n, repeats: repeats.contains("\(item.id)#\(i)"), key: "\(item.id)#\(i)") : nil
+        }
+    }
+}
+
+extension UserNote {
+    /// The note goes into the lead's work fold: a note from another agent, but not a blocked or error line.
+    public var inFold: Bool { kind == .note && ![.blocked, .error].contains(noteStatus(text)?.kind) }
+}
+
+/// How long a note from the same sender counts as a repeat (display only: the agent got every note).
+let repeatWindow: TimeInterval = 600
+
+/// Marks the notes that only repeat one from the same sender in the last 10 minutes: the same words again, or
+/// "finished its turn" whose words are empty or begin the sender's report (zurafa-orch cuts them at 400, with …).
+/// A turn whose user message is nothing but such repeats joins the one before it, as its `work`, so the chat
+/// shows one round, not a second one about nothing new. Blocked and error notes are never repeats.
+func joinRepeats(_ turns: [ChatTurn]) -> [ChatTurn] {
+    let squeeze = { (s: String) in s.replacingOccurrences(of: "‹", with: "<").split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+    var out: [ChatTurn] = [], seen: [(from: String, text: String, words: Bool, at: Date)] = []
+    for var turn in turns {
+        guard let user = turn.user, let at = user.at else { out.append(turn); continue }
+        let parts = userNotes(user.text)
+        var all = !parts.isEmpty
+        for (i, n) in parts.enumerated() {
+            guard n.inFold else { all = false; continue }
+            let status = noteStatus(n.text), text = squeeze(n.text)
+            var detail = squeeze(status?.detail ?? "")
+            if detail.hasSuffix("…") { detail.removeLast() }
+            let repeats = seen.contains { s in
+                s.from == n.from && at.timeIntervalSince(s.at) <= repeatWindow
+                    && (s.text == text || status?.kind == .finished && s.words && s.text.hasPrefix(detail))
+            }
+            if repeats { turn.repeats.insert("\(user.id)#\(i)") } else { all = false }
+            seen.append((n.from, text, status == nil, at))
+        }
+        if all, var before = out.popLast() {
+            before.work += [user] + turn.work + [turn.answer].compactMap { $0 }
+            before.repeats.formUnion(turn.repeats)
+            before.joined += 1 + turn.joined
+            out.append(before)
+        } else {
+            out.append(turn)
+        }
+    }
+    return out
 }
 
 /// A part of a user message. Zurafa types notes from other Zurs and crew into an agent as user messages,
@@ -244,7 +319,12 @@ private func typed(_ s: Substring) -> [UserNote] {
 /// A message the agent wrote while working, or the run of tool calls between two messages.
 public struct ChatStep: Identifiable, Equatable {
     public var items: [ChatItem]
-    public var id: String { items[0].id }
+    /// A note from another agent (its user item is `items[0]`), drawn with the sender's face.
+    public var note: UserNote?
+    /// The note only repeats an earlier one: a checkmark, not its words.
+    public var repeats = false
+    var key: String?
+    public var id: String { key ?? items[0].id }
     public var isTools: Bool { items[0].kind == .tool }
     /// Calls that haven't come back. An edit's or command's failure is one of `failed`.
     public var running: [ChatItem] { items.filter { $0.kind == .tool && $0.result == nil } }
@@ -379,7 +459,7 @@ public struct ChatLog {
         for i in out.indices where !(live && i == out.count - 1) {
             if out[i].work.last?.kind == .assistant { out[i].answer = out[i].work.removeLast() }
         }
-        return out
+        return joinRepeats(out)
     }
 
     /// Whether the chat shows the last turn as live: while the agent works or waits, and for up to `hold` seconds after it
