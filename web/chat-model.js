@@ -46,7 +46,7 @@
   const inFold = (n) => n.kind === 'note' && !['blocked', 'error'].includes(noteStatus(n.text)?.kind);
   /** As the Swift joinRepeats: marks in `t.repeats` ("ITEM#INDEX") the notes that only repeat one from the same sender in the
    *  last 10 minutes (the same words, or "finished its turn" whose words are empty or begin the sender's report), and joins
-   *  a turn of nothing but repeats to the one before as its work (`t.joined`). Display only; blocked and error never repeat. */
+   *  a turn of nothing but repeats whose answer is short (≤ 200 characters) to the one before as its work (`t.joined`). Display only; blocked and error never repeat. */
   function joinRepeats(turns) {
     const squeeze = (s) => (s || '').replace(/‹/g, '<').split(/\s+/).filter(Boolean).join(' '), out = [], seen = [];
     for (const t of turns) {
@@ -61,7 +61,8 @@
         if (repeats) t.repeats.add(`${t.user.id}#${i}`); else all = false;
         seen.push({ from: n.from, text, words: !status, at });
       });
-      const before = all && out.at(-1);
+      const short = [...(t.answer?.text || '').trim()].length <= 200; // the Swift shortAnswer: a longer answer keeps its row
+      const before = all && short && out.at(-1);
       if (before) {
         before.work.push(t.user, ...t.work, ...(t.answer ? [t.answer] : []));
         t.repeats.forEach((k) => before.repeats.add(k));

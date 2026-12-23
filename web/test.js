@@ -265,4 +265,8 @@ test('crew reports', () => {
   assert.deepEqual([...t[1].repeats], ['u2#0']);
   assert.deepEqual(M.foldSteps(t[2]).filter((s) => s.note), [], 'blocked stays a line of its own, with Review');
   assert.equal(M.foldTitle(t[2], 'giratina', '2s').head, 'giratina worked for 2s');
+
+  // A round of repeats whose answer is long keeps its row (the Swift testARoundOfRepeatsWithALongAnswerKeepsItsRow).
+  t = M.turns([...first, u('u2', z('captain reshiram', report), '01:00'), a('a2', 'The lead says more than an acknowledgement here. '.repeat(5), '01:03')], false);
+  assert.deepEqual([t.length, t[0].joined, [...t[1].repeats]], [2, 0, ['u2#0']]);
 });

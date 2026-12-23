@@ -71,4 +71,13 @@ final class CrewReportTests: XCTestCase {
         XCTAssertEqual(t[2].reports, [], "blocked stays a line of its own, with Review")
         XCTAssertEqual(t[2].foldTitle("giratina").head, "giratina worked for 2s")
     }
+
+    func testARoundOfRepeatsWithALongAnswerKeepsItsRow() {
+        let long = String(repeating: "The lead says more than an acknowledgement here. ", count: 5)
+        let t = turns([user("u1", zurafa("captain reshiram", report), "2026-12-23T15:00:00.000Z"), answer("a1", "Started.", "2026-12-23T15:00:02.000Z"),
+                       user("u2", zurafa("captain reshiram", report), "2026-12-23T15:01:00.000Z"), answer("a2", long, "2026-12-23T15:01:03.000Z")])
+        XCTAssertEqual(t.count, 2, "a long answer is news of its own")
+        XCTAssertEqual(t[1].repeats, ["u2#0"], "the note in it is still a checkmark")
+        XCTAssertEqual(t[0].joined, 0)
+    }
 }

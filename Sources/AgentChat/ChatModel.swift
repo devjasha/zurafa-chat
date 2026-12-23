@@ -192,11 +192,14 @@ extension UserNote {
 
 /// How long a note from the same sender counts as a repeat (display only: the agent got every note).
 let repeatWindow: TimeInterval = 600
+/// The longest lead answer (in characters) that still lets a round of repeats join the one before.
+let shortAnswer = 200
 
 /// Marks the notes that only repeat one from the same sender in the last 10 minutes: the same words again, or
 /// "finished its turn" whose words are empty or begin the sender's report (zurafa-orch cuts them at 400, with …).
 /// A turn whose user message is nothing but such repeats joins the one before it, as its `work`, so the chat
-/// shows one round, not a second one about nothing new. Blocked and error notes are never repeats.
+/// shows one round, not a second one about nothing new, but only when the agent's answer to it is short (an
+/// acknowledgement): a longer answer is news of its own and keeps its row. Blocked and error notes are never repeats.
 func joinRepeats(_ turns: [ChatTurn]) -> [ChatTurn] {
     let squeeze = { (s: String) in s.replacingOccurrences(of: "‹", with: "<").split(whereSeparator: \.isWhitespace).joined(separator: " ") }
     var out: [ChatTurn] = [], seen: [(from: String, text: String, words: Bool, at: Date)] = []
@@ -216,7 +219,8 @@ func joinRepeats(_ turns: [ChatTurn]) -> [ChatTurn] {
             if repeats { turn.repeats.insert("\(user.id)#\(i)") } else { all = false }
             seen.append((n.from, text, status == nil, at))
         }
-        if all, var before = out.popLast() {
+        let short = (turn.answer?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count <= shortAnswer
+        if all, short, var before = out.popLast() {
             before.work += [user] + turn.work + [turn.answer].compactMap { $0 }
             before.repeats.formUnion(turn.repeats)
             before.joined += 1 + turn.joined
