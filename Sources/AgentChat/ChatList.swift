@@ -120,7 +120,6 @@ public struct ChatList: NSViewRepresentable {
 
         /// Scrolls to the newest row while pinned. An animated follow retargets one already gliding, so a burst of lines reads as one motion.
         private func follow(animated: Bool) {
-            print("FOLLOW pinned=\(list?.pinned as Any)")
             guard list?.pinned == true, let table, let scroll else { return }
             table.layoutSubtreeIfNeeded()
             let y = max(table.frame.height - scroll.contentView.bounds.height + scroll.contentInsets.bottom, -scroll.contentInsets.top)
@@ -156,7 +155,6 @@ public struct ChatList: NSViewRepresentable {
             // A discrete mouse wheel posts no live scroll, so a wheel event in the last moment counts too.
             let reader = liveScrolling || scroll.wheeled.map { Date().timeIntervalSince($0) < 0.3 } == true
             let pin: Bool? = gap < 40 ? true : reader && clip.origin.y < lastOffset - 0.5 ? false : nil
-            print("SCROLLED y=\(clip.origin.y) last=\(lastOffset) gap=\(gap) reader=\(reader) pinned=\(list.pinned)")
             lastOffset = clip.origin.y
             if let pin, pin != list.pinned { DispatchQueue.main.async { list.pinned = pin } }
             let off = clip.origin.y > 0.5 - scroll.contentInsets.top
