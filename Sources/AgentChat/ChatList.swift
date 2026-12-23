@@ -36,7 +36,7 @@ public struct ChatList: NSViewRepresentable {
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.dataSource = c
         table.delegate = c
-        let scroll = NSScrollView()
+        let scroll = ChatScrollView()
         scroll.documentView = table
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -45,6 +45,8 @@ public struct ChatList: NSViewRepresentable {
         scroll.contentInsets = NSEdgeInsets(top: 16, left: 0, bottom: 16, right: 0)
         scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(c, selector: #selector(Coordinator.scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+        NotificationCenter.default.addObserver(c, selector: #selector(Coordinator.liveScroll), name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+        NotificationCenter.default.addObserver(c, selector: #selector(Coordinator.liveScroll), name: NSScrollView.didEndLiveScrollNotification, object: scroll)
         c.table = table
         c.scroll = scroll
         return scroll
@@ -57,13 +59,15 @@ public struct ChatList: NSViewRepresentable {
     @MainActor public final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         static let column = NSUserInterfaceItemIdentifier("turn")
         weak var table: NSTableView?
-        weak var scroll: NSScrollView?
+        weak var scroll: ChatScrollView?
         private var list: ChatList?
         private var scheme: ColorScheme = .dark
         private var rows: [Row] = []
         private var width: CGFloat = 0
         private var lastOffset: CGFloat = 0
         private var shownOnce = false
+        /// Between a live scroll's start and end: a trackpad, or the scroller dragged.
+        private var liveScrolling = false
         /// One off-screen host measures rows that are not on screen.
         private lazy var sizer = NSHostingController(rootView: AnyView(EmptyView()))
 
@@ -105,6 +109,8 @@ public struct ChatList: NSViewRepresentable {
                     scroll.contentView.scroll(to: NSPoint(x: 0, y: max(table.frame.height - fromBottom - scroll.contentView.bounds.height, -16)))
                 } else {
                     follow(animated: false)
+                    // Once more after this pass: a chat being built has no size yet, so the first follow fell short.
+                    DispatchQueue.main.async { [weak self] in self?.follow(animated: false) }
                 }
                 shownOnce = true
             }
@@ -114,6 +120,7 @@ public struct ChatList: NSViewRepresentable {
 
         /// Scrolls to the newest row while pinned. An animated follow retargets one already gliding, so a burst of lines reads as one motion.
         private func follow(animated: Bool) {
+            print("FOLLOW pinned=\(list?.pinned as Any)")
             guard list?.pinned == true, let table, let scroll else { return }
             table.layoutSubtreeIfNeeded()
             let y = max(table.frame.height - scroll.contentView.bounds.height + scroll.contentInsets.bottom, -scroll.contentInsets.top)
@@ -132,16 +139,24 @@ public struct ChatList: NSViewRepresentable {
             scroll.reflectScrolledClipView(scroll.contentView)
         }
 
-        /// Unpins when the reader scrolls up, pins again near the bottom. Rows growing under a still offset change neither.
+        @objc func liveScroll(_ note: Notification) { liveScrolling = note.name == NSScrollView.willStartLiveScrollNotification }
+
+        /// Unpins when the reader scrolls up, pins again near the bottom. Rows growing under a still offset change neither,
+        /// nor does the chat moving by itself (a layout pass, a glide cut short, the work folding): only the reader unpins it.
         @objc func scrolled() {
             guard let table, let scroll, let list else { return }
             let clip = scroll.contentView.bounds
             if abs(clip.width - width) > 0.5, clip.width > 0 {
                 width = clip.width
                 table.noteHeightOfRows(withIndexesChanged: IndexSet(rows.indices))
+                // Rewrapped rows changed the chat's height under it.
+                if list.pinned { follow(animated: false) }
             }
             let gap = table.frame.height + scroll.contentInsets.bottom - clip.maxY
-            let pin: Bool? = gap < 40 ? true : clip.origin.y < lastOffset - 0.5 ? false : nil
+            // A discrete mouse wheel posts no live scroll, so a wheel event in the last moment counts too.
+            let reader = liveScrolling || scroll.wheeled.map { Date().timeIntervalSince($0) < 0.3 } == true
+            let pin: Bool? = gap < 40 ? true : reader && clip.origin.y < lastOffset - 0.5 ? false : nil
+            print("SCROLLED y=\(clip.origin.y) last=\(lastOffset) gap=\(gap) reader=\(reader) pinned=\(list.pinned)")
             lastOffset = clip.origin.y
             if let pin, pin != list.pinned { DispatchQueue.main.async { list.pinned = pin } }
             let off = clip.origin.y > 0.5 - scroll.contentInsets.top
@@ -194,10 +209,11 @@ public struct ChatList: NSViewRepresentable {
         public func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
 
         private func reported(_ id: String, _ h: CGFloat) {
-            guard let table, h > 0, let feed = list?.feed, let index = rows.firstIndex(where: { $0.id == id }),
-                  var known = feed.heights[id] else { return }
+            guard let table, h > 0, let feed = list?.feed, let index = rows.firstIndex(where: { $0.id == id }) else { return }
+            // Not measured at this width yet: noted all the same, so the row still follows.
+            var known = feed.heights[id].flatMap { $0.row == rows[index] ? $0 : nil } ?? (row: rows[index], at: [:])
             let key = Int(table.bounds.width.rounded())
-            guard let old = known.at[key], abs(old - h) > 0.5 else { return }
+            if let old = known.at[key], abs(old - h) <= 0.5 { return }
             known.at[key] = h
             feed.heights[id] = known
             DispatchQueue.main.async { [weak self] in
@@ -205,6 +221,16 @@ public struct ChatList: NSViewRepresentable {
                 NSAnimationContext.runAnimationGroup { $0.duration = 0; table.noteHeightOfRows(withIndexesChanged: [index]) }
                 self?.follow(animated: Self.motion)
             }
+        }
+    }
+
+    /// Notes when the mouse wheel last turned.
+    final class ChatScrollView: NSScrollView {
+        var wheeled: Date?
+        override class var isCompatibleWithResponsiveScrolling: Bool { true }
+        override func scrollWheel(with event: NSEvent) {
+            wheeled = Date()
+            super.scrollWheel(with: event)
         }
     }
 

@@ -333,7 +333,12 @@ class Chat {
     this.pill = el('button', 'pill', 'New answer ↓');
     this.pill.hidden = true;
     this.pill.onclick = () => { this.pill.hidden = true; this.log.scrollTo({ top: this.log.scrollHeight, behavior: still() ? 'auto' : 'smooth' }); };
-    this.log.addEventListener('scroll', () => { if (this.atBottom()) this.pill.hidden = true; });
+    this.log.addEventListener('scroll', () => { this.stuck = this.atBottom(); if (this.stuck) this.pill.hidden = true; });
+    // What grows or shrinks after a draw (a picture loading, the composer growing, the chat shown again) keeps a chat
+    // that was at its bottom there; a reader scrolled up stays where they are.
+    this.sizes = new ResizeObserver(() => { if (this.stuck) this.log.scrollTop = this.log.scrollHeight; });
+    this.sizes.observe(this.col);
+    this.sizes.observe(this.log);
     this.box.append(this.log, add(el('div', 'col bottom'), this.pill, this.ask, this.input.form, this.under));
     this.input.dropOn(this.box);
     this.box.lastChild.style.paddingBottom = '10px';
@@ -345,7 +350,7 @@ class Chat {
   /** The last turn's live: past the agent's own, until its answer is read (or 2 s), so the typing bubble keeps its place. */
   get held() { return M.liveForChat(this.data.items, this.live, this.ended); }
   atBottom() { const log = this.log; return log.scrollHeight - log.scrollTop - log.clientHeight < 40; }
-  close() { this.closed = true; clearTimeout(this.poll); clearTimeout(this.hold); clearInterval(this.clock); this.box.remove(); }
+  close() { this.closed = true; this.sizes.disconnect(); clearTimeout(this.poll); clearTimeout(this.hold); clearInterval(this.clock); this.box.remove(); }
   async read() {
     clearTimeout(this.poll);
     if (this.reading) { this.again = true; return; }
@@ -414,6 +419,8 @@ class Chat {
     add(this.col, more, ...turns.slice(from).map((t, i) => this.turn(t, from + i === turns.length - 1)));
     if (!turns.length) this.col.append(this.empty());
     if (end) log.scrollTop = log.scrollHeight; else log.scrollTop = at;
+    // Out of the page every chat measures as at its bottom: it keeps what it was.
+    if (log.isConnected) this.stuck = end;
     const answer = turns.at(-1)?.answer;
     if (answer?.arrived && answer.id !== this.lastAnswer && !end) this.pill.hidden = false;
     this.lastAnswer = answer?.id;
