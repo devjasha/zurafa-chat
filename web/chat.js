@@ -92,8 +92,8 @@ function markdown(text) {
 }
 
 /** The chat's timing in ms, as the Mac's ChatMotion; chat.css has the same curve (--ease) and durations. One thing moves at a
- * time: the answer grows out of the typing bubble, then the work above folds. */
-const motion = { ease: 'cubic-bezier(0.2, 0.8, 0.2, 1)', morph: 300, fold: 200, block: 180, stagger: 50, lastStart: 270, step: 150, user: 200 };
+ * time: the work above folds away, then the answer is revealed block by block (M.plan at `speed`, a line being `line` px). */
+const motion = { ease: 'cubic-bezier(0.2, 0.8, 0.2, 1)', fold: 200, step: 150, user: 200, speed: 1.8, line: 19 };
 /** What just came in animates in (chat.css `cls`) from its arrival, so a redraw carries on where it was instead of starting
  * over. Nothing for history (no `arrived`), nor with Reduce Motion: no delay either. */
 function appear(e, item, cls, ms, delay = 0) {
@@ -101,10 +101,15 @@ function appear(e, item, cls, ms, delay = 0) {
   if (item?.arrived && !still() && gone < delay + ms) { e.classList.add(cls); e.style.animationDelay = `${delay - gone}ms`; }
   return e;
 }
-/** An answer's top-level blocks rise in one after another, 50 ms apart, the last starting at most 270 ms in. */
-function reveal(md, item) {
-  [...md.children].forEach((b, i) => appear(b, item, 'reveal', motion.block, Math.min(i * motion.stagger, motion.lastStart)));
-  return md;
+// The action bar's icons, as in the mockup (16 px grid, stroked).
+const ICONS = { copy: [['rect', { x: 5, y: 5, width: 8.5, height: 8.5, rx: 2 }], ['path', { d: 'M3 10.5V4a1.5 1.5 0 0 1 1.5-1.5H10' }]],
+  up: [['path', { d: 'M5 7v6.5H3V7zM5 7l2.5-4.5c1 0 1.8.8 1.6 1.8L8.7 6.5h3.6a1.3 1.3 0 0 1 1.3 1.5l-.8 4.3a1.5 1.5 0 0 1-1.5 1.2H5' }]],
+  reply: [['path', { d: 'M6.5 4 2.5 8l4 4M2.5 8h7a4 4 0 0 1 4 4v1' }]] };
+function mark(name) {
+  const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16'); svg.setAttribute('aria-hidden', 'true');
+  for (const [tag, attrs] of ICONS[name]) { const e = document.createElementNS(ns, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); svg.append(e); }
+  return svg;
 }
 
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -170,7 +175,7 @@ function controls(agent, settings, change, pickAgent) {
  * `attach`: the host's way to attach files (`pick()`, `paths(files)`, `clipboard()`, `remote`: the host they're copied to);
  * with it the box has a + menu, takes pasted and dropped files, and sends each as `@path` before the text. */
 function composer(send, zurs = () => [], face = null, attach = null) {
-  const form = el('form', 'composer'), text = el('textarea'), row = el('div', 'chips'), chips = el('div'), go = el('button', 'send'), tags = el('div', 'zurtags');
+  const form = el('form', 'composer'), text = el('textarea'), row = el('div', 'chips'), chips = el('div'), go = el('button', 'send'), tags = el('div', 'zurtags'), quoteBox = el('div', 'quote');
   text.placeholder = 'Ask, build, / for commands, @ for references…';
   text.setAttribute('aria-label', 'Message the agent');
   go.setAttribute('aria-label', 'Send'); go.title = 'Send (Enter; Shift+Enter for a new line)';
@@ -220,8 +225,21 @@ function composer(send, zurs = () => [], face = null, attach = null) {
       take(attach.paths(files).then((got) => (got.length || !image ? got : attach.clipboard())), files.length ? files.map((f) => f.name) : ['Pasted image']);
     };
   }
+  // The answer a reply quotes (`{ name, time, snippet }`): a chip over the text, sent as a quote ahead of it.
+  let quote = null;
+  const reply = (q) => {
+    quote = q;
+    quoteBox.hidden = !q;
+    if (!q) return quoteBox.replaceChildren();
+    const x = el('button', 'x', '✕'); x.type = 'button'; x.title = 'Don’t reply to it'; x.setAttribute('aria-label', x.title);
+    x.onclick = () => { reply(null); text.focus(); };
+    quoteBox.replaceChildren(el('i'), el('b', '', `${q.name} ${q.time}`), el('span', '', q.snippet), x);
+    text.focus();
+  };
+  reply(null);
+  const message = () => (quote && text.value.trim() ? M.replyQuote(quote.time, quote.snippet) + text.value.trim() : text.value);
   row.append(chips, el('span', 'grow'), go);
-  form.append(tags, strip, text, row);
+  form.append(tags, quoteBox, strip, text, row);
   /** Lets files dropped anywhere on `box` attach, with an overlay while they're dragged over it. */
   const dropOn = (box) => {
     if (!attach) return;
@@ -270,15 +288,15 @@ function composer(send, zurs = () => [], face = null, attach = null) {
   text.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } };
   form.onsubmit = async (e) => {
     e.preventDefault();
-    const t = M.attachText(items, text.value);
+    const t = M.attachText(items, message());
     if (!t || form.busy || busy) return;
     form.busy = go.disabled = true;
-    if (await send(t)) { text.value = ''; items = []; drawStrip(); }
+    if (await send(t)) { text.value = ''; items = []; reply(null); drawStrip(); }
     form.busy = false;
     size();
   };
   drawStrip();
-  return { form, text, setChips: (c) => chips.replaceChildren(c), dropOn };
+  return { form, text, setChips: (c) => chips.replaceChildren(c), dropOn, reply };
 }
 async function footer(box, path, { live, usage = {}, extra } = {}) {
   const part = (...kids) => add(el('span'), ...kids);
@@ -295,7 +313,7 @@ async function footer(box, path, { live, usage = {}, extra } = {}) {
 
 class Chat {
   constructor(host, key) {
-    Object.assign(this, { host, key, data: M.newChat(), open: new Map(), pages: 1, changed: {}, answered: new Set(), box: el('div', 'chat'), log: el('div', 'log'), ask: el('div'), under: el('div', 'under') });
+    Object.assign(this, { host, key, playing: [], data: M.newChat(), open: new Map(), pages: 1, changed: {}, answered: new Set(), box: el('div', 'chat'), log: el('div', 'log'), ask: el('div'), under: el('div', 'under') });
     this.col = this.log.appendChild(el('div', 'col'));
     this.input = composer(async (t) => {
       // "@NAME" of a Zur puts this chat in its crew; the rest goes to the agent.
@@ -333,7 +351,8 @@ class Chat {
     this.pill = el('button', 'pill', 'New answer ↓');
     this.pill.hidden = true;
     this.pill.onclick = () => { this.pill.hidden = true; this.log.scrollTo({ top: this.log.scrollHeight, behavior: still() ? 'auto' : 'smooth' }); };
-    this.log.addEventListener('scroll', () => { this.stuck = this.atBottom(); if (this.stuck) this.pill.hidden = true; });
+    // Scrolling away mid-reveal shows the answer whole at once.
+    this.log.addEventListener('scroll', () => { this.stuck = this.atBottom(); if (this.stuck) this.pill.hidden = true; else this.finish(); });
     // What grows or shrinks after a draw (a picture loading, the composer growing, the chat shown again) keeps a chat
     // that was at its bottom there; a reader scrolled up stays where they are.
     this.sizes = new ResizeObserver(() => { if (this.stuck) this.log.scrollTop = this.log.scrollHeight; });
@@ -350,7 +369,7 @@ class Chat {
   /** The last turn's live: past the agent's own, until its answer is read (or 2 s), so the typing bubble keeps its place. */
   get held() { return M.liveForChat(this.data.items, this.live, this.ended); }
   atBottom() { const log = this.log; return log.scrollHeight - log.scrollTop - log.clientHeight < 40; }
-  close() { this.closed = true; this.sizes.disconnect(); clearTimeout(this.poll); clearTimeout(this.hold); clearInterval(this.clock); this.box.remove(); }
+  close() { this.closed = true; cancelAnimationFrame(this.frame); this.sizes.disconnect(); clearTimeout(this.poll); clearTimeout(this.hold); clearInterval(this.clock); this.box.remove(); }
   async read() {
     clearTimeout(this.poll);
     if (this.reading) { this.again = true; return; }
@@ -410,9 +429,14 @@ class Chat {
   draw(down) {
     const log = this.log, end = down || !this.drawn || this.atBottom(), at = log.scrollTop;
     this.drawn = true;
-    // The typing bubble and the work above it, as they were: an answer that takes the bubble's place grows out of it.
-    const typing = this.col.querySelector('.answer.typing'), was = typing && { id: typing.dataset.turn, height: typing.offsetHeight, work: typing.parentNode.querySelector(':scope > .work') };
-    const turns = M.turns(this.data.items, this.held), from = Math.max(0, turns.length - 30 * this.pages);
+    // The live line and the work above it, as they were: when the answer takes its place, the work folds away first.
+    const typing = this.col.querySelector('.body.typing'), was = typing && { id: typing.dataset.turn, work: typing.parentNode.querySelector(':scope > .work') };
+    const turns = M.turns(this.data.items, this.held, this.data.tokens), from = Math.max(0, turns.length - 30 * this.pages);
+    // The agent's colour (line, dot, 👍, quotes): the host's (a Zur's or the program's), else its Zur's, else the ink.
+    const color = this.host.color?.() || this.host.noteZur?.(this.meta.agentName)?.color;
+    if (color) this.box.style.setProperty('--c', color); else this.box.style.removeProperty('--c');
+    this.playing = [];
+    this.folding = !!was?.work;
     const more = (from > 0 || this.host.hasEarlier?.()) && el('button', 'btn', 'Show earlier messages');
     if (more) more.onclick = () => (from > 0 ? this.page() : this.earlier());
     this.col.replaceChildren();
@@ -425,30 +449,29 @@ class Chat {
     if (answer?.arrived && answer.id !== this.lastAnswer && !end) this.pill.hidden = false;
     this.lastAnswer = answer?.id;
     if (was) this.morph(was, end);
+    this.play();
     this.drawAsk();
     this.drawUnder();
     const s = { ...this.data.settings, ...this.changed };
     this.input.setChips(controls(this.meta.agent, s, this.meta.agent === 'claude' ? (c) => this.change(c) : null));
   }
-  /** The answer that took the typing bubble's place grows from its height to its own (FLIP), then the work above folds
-   * away; a chat at the bottom keeps its bottom still. Web animations leave no height behind, even when cut short. */
+  /** The answer took the live line's place: the work above folds away (its reveal starts after, see turn()); a chat at the
+   * bottom keeps its bottom still. Web animations leave no height behind, even when cut short. */
   morph(was, end) {
-    const a = [...this.col.querySelectorAll('.answer')].find((x) => x.dataset.turn === was.id);
+    const a = [...this.col.querySelectorAll('.body')].find((x) => x.dataset.turn === was.id);
     if (!a || a.classList.contains('typing') || still()) return;
-    a.animate([{ height: `${was.height}px`, overflow: 'hidden' }, { height: `${a.offsetHeight}px`, overflow: 'hidden' }], { duration: motion.morph, easing: motion.ease });
     const fold = a.parentNode.querySelector(':scope > .fold');
     if (was.work && fold && !a.parentNode.querySelector(':scope > .work')) {
       was.work.inert = true;
       fold.after(was.work);
       // Held at nothing once done and taken out then, or on a timer where a hidden window sends no finish.
       const gone = () => was.work.remove();
-      // After the answer grew, not while: the chat moves one thing at a time.
       was.work.animate([{ height: `${was.work.offsetHeight}px`, opacity: 1, overflow: 'hidden' }, { height: '0px', opacity: 0, overflow: 'hidden' }],
-        { duration: motion.fold, delay: motion.morph, easing: motion.ease, fill: 'forwards' }).onfinish = gone;
-      setTimeout(gone, motion.morph + motion.fold + 50);
+        { duration: motion.fold, easing: motion.ease, fill: 'forwards' }).onfinish = gone;
+      setTimeout(gone, motion.fold + 50);
     }
     if (!end) return;
-    this.until = performance.now() + motion.morph + motion.fold + 10;
+    this.until = performance.now() + motion.fold + 10;
     this.keep();
   }
   /** Holds a chat that was at the bottom there, frame by frame, while an answer grows in and the work above it folds. */
@@ -478,16 +501,18 @@ class Chat {
     // Notes from other agents are steps of the fold below (M.foldSteps); blocked and error notes stay lines of their own.
     if (t.notes) box.append(...t.notes.flatMap((n, i) => { if (M.inFold(n)) return []; const b = this.user(n, `n:${t.id}:${i}`, t.user?.at); return [n.kind === 'user' ? appear(b, t.user, 'rise', motion.user) : b]; }));
     const time = (x) => (x ? Date.parse(x) : NaN), start = time(t.user?.at || t.work[0]?.at), steps = M.foldSteps(t);
-    if (live || steps.length) {
-      const shown = this.open.get(t.id) ?? live, f = el('button', `fold${shown && steps.length ? ' open' : ''}`), mk = el('span', 'mk');
+    const end = Math.max(...[...t.work, t.answer].filter(Boolean).map((i) => time(i.end || i.at)).filter((x) => x)), took = end > start ? M.duration(end - start) : null;
+    // B3: the fold line is the message's head; the answer sits under it, 22 px in, with a line in the agent's colour that ends in a dot.
+    if (live || steps.length || t.answer) {
+      const msg = el('div', 'msg'), shown = this.open.get(t.id) ?? live, f = el('button', `fold${shown && steps.length ? ' open' : ''}`), mk = el('span', 'mk');
       const mark = live ? app.icon('spark', 14) : app.glyph(m.program, 13);
       if (live) mark.setAttribute('class', `star${m.state === 'blocked' ? ' wait' : ''}`);
       const chv = app.icon('chev', 10, 2); chv.setAttribute('class', 'chv');
       add(mk, mark, steps.length && chv);
-      const end = Math.max(...[...t.work, t.answer].filter(Boolean).map((i) => time(i.end || i.at)).filter((x) => x));
-      const title = M.foldTitle(t, m.agentName, end > start ? M.duration(end - start) : null), badge = M.joinedLabel(t);
+      const title = M.foldTitle(t, m.agentName, took), badge = M.joinedLabel(t);
       const text = live ? (m.state === 'blocked' ? m.record?.msg || 'Waiting for you' : start ? `${m.agentName} working for ${M.duration(Date.now() - start)}` : `${m.agentName} working…`) : title.head;
-      const label = el('span', live ? 'shimmer' : '', text);
+      const label = el('span', live ? 'shimmer' : '');
+      if (!live && text.startsWith(m.agentName)) add(label, el('b', '', m.agentName), text.slice(m.agentName.length)); else label.textContent = text;
       if (live && m.state !== 'blocked' && start) { label.classList.add('clock'); label.start = start; }
       f.append(mk, label);
       if (!live && title.from) f.append(add(el('span', 'nf'), this.host.noteZur?.(title.from)?.face || title.from[0].toUpperCase()), el('span', '', title.from + title.tail));
@@ -495,23 +520,11 @@ class Chat {
       f.disabled = !steps.length;
       f.setAttribute('aria-expanded', shown);
       f.onclick = () => this.toggle(t.id, live);
-      box.append(f);
-      if (shown && steps.length) box.append(add(el('div', 'work'), ...steps.map((s) => (s.note ? this.noteStep(s) : this.step(s, live)))));
-    }
-    if (t.answer) {
-      const a = el('div', 'answer'), foot = el('div', 'meta'), at = time(t.answer.at);
-      a.append(reveal(markdown(t.answer.text || ''), t.answer));
-      add(foot, app.tool('copy', 'Copy the answer', () => app.copy(t.answer.text || ''), 11), at && el('span', '', new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })));
-      a.dataset.turn = t.id;
-      box.append(a, foot);
-    } else if (live && m.state !== 'blocked') {
-      // Where the answer will be: it takes this bubble's place. Never while the agent waits on you: the card stays last.
-      // Fades in once; redraws carry its fade and the dots' hops on where they were.
-      if (this.typing?.id !== t.id) this.typing = { id: t.id, arrived: Date.now() };
-      const dots = appear(add(el('div', 'answer typing'), ...[0, 1, 2].map((i) => { const d = el('i'); d.style.animationDelay = `${i * 150 - (Date.now() % 1200)}ms`; return d; })), this.typing, 'fade', motion.step);
-      dots.dataset.turn = t.id;
-      dots.setAttribute('aria-label', `${m.agentName} is working`);
-      box.append(dots);
+      msg.append(f);
+      if (shown && steps.length) msg.append(add(el('div', 'work'), ...steps.map((s) => (s.note ? this.noteStep(s) : this.step(s, live)))));
+      if (t.answer) msg.append(this.answerBody(t, took));
+      else if (live) msg.append(this.liveLine(t));
+      box.append(msg);
     }
     const files = new Map();
     for (const i of t.work) if (i.ok) for (const e of i.edits || []) { const c = M.counts([e]), f = files.get(e.path) || { added: 0, removed: 0 }; files.set(e.path, { added: f.added + c.added, removed: f.removed + c.removed }); }
@@ -523,13 +536,104 @@ class Chat {
     }
     return box;
   }
+  /** An answer: its Markdown, laid out once, and the action bar. One that just arrived is revealed block by block (play()),
+   *  timed from when it first showed as the answer, so a redraw carries on where it was. */
+  answerBody(t, took) {
+    const a = t.answer, body = el('div', 'body'), ln = el('span', 'ln'), dot = el('span', 'dot'), md = markdown(a.text || '');
+    body.dataset.turn = t.id;
+    body.answerText = a.text || '';
+    add(body, ln, dot, md, this.actions(t, took));
+    if (a.arrived && !a.from) a.from = Date.now() + (this.folding ? motion.fold : 0); // after the work above folded away
+    if (a.arrived && !a.shown) { body.classList.add('playing'); this.playing.push({ item: a, body, md, ln, dot }); }
+    return body;
+  }
+  /** Copy, 👍 (local, kept in localStorage), Reply (a quote chip in the composer) and the turn's tokens with their tooltip. */
+  actions(t, took) {
+    const a = t.answer, bar = el('div', 'abar'), m = this.meta;
+    const button = (label, icon, words, click) => { const b = add(el('button', 'b'), mark(icon), words && el('span', '', words)); b.type = 'button'; b.title = label; b.setAttribute('aria-label', label); b.onclick = click; return b; };
+    const up = button('Thumbs up', 'up', '', () => { const on = M.react(a.id, '👍') === '👍'; up.classList.toggle('on', on); up.setAttribute('aria-pressed', on); });
+    const on = M.reactions()[a.id] === '👍';
+    up.classList.toggle('on', on); up.setAttribute('aria-pressed', on);
+    add(bar, button('Copy the answer', 'copy', 'Copy', () => {
+      app.copy(a.text || '');
+      bar.querySelector('.copied')?.remove();
+      const toast = bar.appendChild(el('div', 'copied', 'Copied'));
+      setTimeout(() => toast.remove(), 1200);
+    }), up, button('Reply to this answer', 'reply', 'Reply', () => this.input.reply({ name: m.agentName, time: M.hhmm(new Date(Date.parse(a.at) || Date.now())), snippet: M.snippet(a.text) })));
+    if (t.tokens) {
+      const tok = el('span', 'tok', M.tokenLabel(t.tokens)), tip = el('div', 'tip', M.tokenTip(t.tokens, took));
+      tok.tabIndex = 0;
+      tok.setAttribute('aria-label', tip.textContent.replace(/\n/g, ', '));
+      add(bar, tok, tip);
+    }
+    return bar;
+  }
+  /** A live turn with no answer yet: a short line and a breathing dot, hollow and yellow while the agent waits for you. */
+  liveLine(t) {
+    const m = this.meta, dot = el('span', 'dot');
+    if (this.typing?.id !== t.id) this.typing = { id: t.id, arrived: Date.now() };
+    dot.style.animationDelay = `${-(Date.now() % 1400)}ms`; // a redraw keeps its breath
+    const body = appear(add(el('div', `body typing${m.state === 'blocked' ? ' wait' : ''}`), el('span', 'ln'), dot), this.typing, 'fade', motion.step);
+    body.dataset.turn = t.id;
+    body.setAttribute('aria-label', m.state === 'blocked' ? `${m.agentName} is waiting for you` : `${m.agentName} is working`);
+    return body;
+  }
+  /** Reveals the answers that just arrived: each block was laid out once at full size; the answer's box is clipped at the
+   *  revealed bottom every frame (so a chat stuck at its bottom follows through its own logic), and the line and dot sit there.
+   *  At once instead for history, Reduce Motion, a hidden chat or window, and a chat not stuck at its bottom. */
+  play() {
+    cancelAnimationFrame(this.frame);
+    const hidden = document.hidden || !this.log.offsetHeight;
+    this.playing = this.playing.filter((p) => {
+      if (M.instant({ arrived: p.item.arrived, shown: p.item.shown, reduced: still(), hidden, stuck: this.stuck })) { this.land(p, false); return false; }
+      const blocks = [...p.md.children];
+      Object.assign(p, { top: p.md.offsetTop, tops: blocks.map((b) => b.offsetTop), heights: blocks.map((b) => b.offsetHeight) });
+      p.plan = M.plan(p.heights.map((h) => h / motion.line), motion.speed);
+      return true;
+    });
+    const frame = () => {
+      if (!this.stuck || document.hidden) return this.finish();
+      this.playing = this.playing.filter((p) => this.reveal(p));
+      if (this.playing.length) this.frame = requestAnimationFrame(frame);
+    };
+    if (this.playing.length) frame();
+  }
+  /** One frame of an answer's reveal; false once it is whole. */
+  reveal(p) {
+    const r = M.revealed(p.plan, Date.now() - p.item.from), i = r.index;
+    if (i >= p.plan.length) { this.land(p, true); return false; }
+    const shown = 1 - (1 - r.progress) ** 2, bottom = r.progress > 0 || !i ? p.tops[i] + p.heights[i] * shown : p.tops[i - 1] + p.heights[i - 1];
+    p.md.style.height = `${Math.max(0, bottom - p.top)}px`;
+    p.ln.style.height = `${Math.max(0, bottom - 2)}px`;
+    p.dot.style.top = `${bottom}px`;
+    return true;
+  }
+  /** The answer whole: the action bar fades in and the dot moves to it and settles (`settle`), or all at once. */
+  land(p, settle) {
+    p.item.shown = true;
+    p.md.style.height = p.ln.style.height = p.dot.style.top = '';
+    p.body.classList.remove('playing');
+    if (settle && !still()) p.body.classList.add('landing');
+  }
+  /** Every reveal whole at once (the reader scrolled away, the window went to the background). */
+  finish() { cancelAnimationFrame(this.frame); this.playing.forEach((p) => this.land(p, false)); this.playing = []; }
+  /** A reply's quote was clicked: the answer it quotes, if it is in the chat, scrolls into view. */
+  showQuoted(snip) {
+    const want = snip.replace(/…$/, ''), a = [...this.col.querySelectorAll('.body')].findLast((b) => b.answerText && M.snippet(b.answerText).startsWith(want));
+    a?.scrollIntoView({ block: 'center', behavior: still() ? 'auto' : 'smooth' });
+  }
   /** A part of the user message: the user's bubble (its screenshots on top), a note from another agent, or a divider that
    *  opens on a compaction's summary. A note about how a turn went is one quiet line (a click opens what it said; an
    *  approval gets Review, `host.openPane(pane)`, which opens the pane and its own card); a note with words is an incoming
    *  bubble with the sender's face, three lines until a click. `host.noteZur(from)`: the sender's pixel avatar as a canvas
    *  (`face`, freestanding) and colour (#rrggbb), or null for a sender that is no Zur. */
   user(n, id, at) {
-    if (n.kind === 'user') return add(el('div', `bubble${n.images.length ? ' img' : ''}`), n.images.length && this.shots(n.images), n.text && el('div', 't', n.text));
+    if (n.kind === 'user') {
+      // A reply shows its quote above the text (a click goes to the answer), without the prefix it was sent with.
+      const r = M.parseReply(n.text), q = r && el('button', 'q', r.snippet), text = r ? r.text : n.text;
+      if (q) { q.type = 'button'; q.title = `Reply to the answer of ${r.time}`; q.onclick = () => this.showQuoted(r.snippet); }
+      return add(el('div', `bubble${n.images.length ? ' img' : ''}`), n.images.length && this.shots(n.images), q, text && el('div', 't', text));
+    }
     const open = !!this.open.get(id);
     if (n.kind === 'summary') {
       const b = el('button', `divider${open ? ' open' : ''}`);
@@ -744,5 +848,5 @@ class Chat {
   }
 }
 
-  root.ZurafaChat = { setup: (a) => Object.assign(app, a), Chat, composer, controls, footer, markdown, motion, reveal };
+  root.ZurafaChat = { setup: (a) => Object.assign(app, a), Chat, composer, controls, footer, markdown, motion };
 })(globalThis);
