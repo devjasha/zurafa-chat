@@ -185,15 +185,15 @@ final class ChatArrivalShotTests: XCTestCase {
         // The page's animations at `ms` in, or finished: an off-screen window's clock stands still, so the frames are sought.
         function seek(ms) { for (const a of document.getAnimations()) { try { if (ms < 0) a.finish(); else { a.pause(); a.currentTime = ms; } } catch {} } return errors.join('\\n'); }
         // Once done: the answer's height is its own again (none set) and the folded work is gone.
-        function settled() { const a = chat.col.querySelector('.answer:not(.typing)'); return [a.style.height, a.getAnimations().length, chat.col.querySelectorAll('.turn:last-child > .work').length].join(); }
+        function settled() { const a = chat.col.querySelector('.body:not(.typing)'); return [a.style.height, a.getAnimations().length, chat.col.querySelectorAll('.turn:last-child > .work').length].join(); }
         // The frame `ms` into an answer's arrival, with that frame of the pinned hold: the answer's top against the chat's,
         // and the height of the work folding above it.
         function at(ms) {
           seek(ms); chat.keep();
-          const a = chat.col.querySelector('.turn:last-child > .answer'), w = chat.col.querySelector('.turn:last-child > .work');
+          const a = chat.col.querySelector('.turn:last-child .body'), w = chat.col.querySelector('.turn:last-child .work');
           return [a.getBoundingClientRect().top - chat.log.getBoundingClientRect().top, w ? w.getBoundingClientRect().height : 0].map(Math.round).join();
         }
-        function shown() { return [!chat.col.querySelector('.answer.typing'), !!chat.col.querySelector('.answer:not(.typing)'), chat.pill.hidden].join(); }
+        function shown() { return [!chat.col.querySelector('.body.typing'), !!chat.col.querySelector('.body:not(.typing)'), chat.pill.hidden].join(); }
         </script></body></html>
         """.write(to: page, atomically: true, encoding: .utf8)
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 560, height: 600))
@@ -221,27 +221,27 @@ final class ChatArrivalShotTests: XCTestCase {
             let rep = try XCTUnwrap(image?.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
             try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: dir).appendingPathComponent("web-\(name).png"))
         }
-        // The jump is gone: pinned, the answer grows out of the typing bubble, then the work above folds; from the end of
-        // the morph (300 ms) to the end of the fold (500 ms) and after, the answer's top holds still.
+        // The jump is gone: pinned, the answer takes the dot's place and the work above folds (200 ms); through the fold
+        // and after, the answer's top holds still.
         try step("start('light', true)"); wait(0.6)
         try step("done()"); wait(0.3)
         try step("reply()"); wait(0.1)
-        let frames = try [300, 350, 400, 450, 500, -1].map { ms in try js("at(\(ms))").split(separator: ",").compactMap { Int($0) } }
+        let frames = try [0, 50, 100, 150, 200, -1].map { ms in try js("at(\(ms))").split(separator: ",").compactMap { Int($0) } }
         XCTAssertEqual(frames.map(\.count), Array(repeating: 2, count: 6))
         let tops = frames.compactMap(\.first)
         XCTAssertLessThanOrEqual(tops.max()! - tops.min()!, 1, "the answer's top moved: \(frames)") // 1: rounding
         let work = frames.map(\.last!)
-        XCTAssertGreaterThan(work[0], 40, "the work is still out when the answer has grown: \(work)")
+        XCTAssertGreaterThan(work[0], 40, "the work is still out as the answer comes: \(work)")
         XCTAssertTrue(work[2] > 0 && work[2] < work[0], "the work folds after the answer: \(work)")
         XCTAssertEqual(work[4], 0)
         guard dir != nil else { return }
         for scheme in ["light", "dark"] {
             try step("start('\(scheme)')"); wait(0.6)
-            XCTAssertEqual(try js("shown()"), "false,false,true") // the typing bubble, no answer
+            XCTAssertEqual(try js("shown()"), "false,false,true") // the breathing dot, no answer
             try step("seek(-1)") // its fade in, which the hidden page's clock holds at its start
             try snap("1-working-\(scheme)")
             try step("done()"); wait(0.3)
-            XCTAssertEqual(try js("shown()"), "false,false,true") // done, answer not read: the bubble holds its place
+            XCTAssertEqual(try js("shown()"), "false,false,true") // done, answer not read: the dot holds its place
             try snap("2-done-answer-not-read-\(scheme)")
             // Quickly: the folded work's removal timer (550 ms) runs on real time.
             try step("reply()"); wait(0.05)
@@ -252,7 +252,7 @@ final class ChatArrivalShotTests: XCTestCase {
             XCTAssertEqual(try js("settled()"), ",0,0")
             try step("start('\(scheme)')"); wait(0.6)
             try step("blocked()"); wait(0.2)
-            XCTAssertEqual(try js("shown()"), "true,false,true") // waiting on the user: no typing bubble
+            XCTAssertEqual(try js("shown()"), "false,false,true") // waiting on the user: the hollow yellow dot holds the place
             try snap("4-blocked-\(scheme)")
         }
         // Scrolled up when the answer comes: nothing moves, the pill shows.
