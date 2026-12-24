@@ -22,21 +22,21 @@ public struct TurnTokens: Equatable {
     /// The tooltip: what it wrote, read and cached, and the model and how long the turn took, each when known.
     public func detail(took: String? = nil) -> String {
         var lines = ["Output \(Self.grouped(output))"]
-        let read = [input.map { "Input \(Self.short($0))" }, cache.map { "Cache \(Self.short($0))" }].compactMap { $0 }
+        let read = [input.map { "Input \(Self.short($0, decimalUnder: 100_000))" }, cache.map { "Cache \(Self.short($0, decimalUnder: 100_000))" }].compactMap { $0 }
         if !read.isEmpty { lines.append(read.joined(separator: " · ")) }
         let run = [model.map { "Model \($0)" }, took].compactMap { $0 }
         if !run.isEmpty { lines.append(run.joined(separator: " · ")) }
         return lines.joined(separator: "\n")
     }
 
-    /// 86, 1.4k (one decimal under 10k), 12k, 1.2M.
-    public static func short(_ n: Int) -> String {
+    /// 86, 1.4k (one decimal under 10k, or `decimalUnder`), 12k, 1.2M.
+    public static func short(_ n: Int, decimalUnder: Int = 10_000) -> String {
         func one(_ x: Double, _ unit: String) -> String {
             let s = String(format: "%.1f", (x * 10).rounded(.down) / 10)
             return (s.hasSuffix(".0") ? String(s.dropLast(2)) : s) + unit
         }
         if n < 1000 { return "\(n)" }
-        if n < 10_000 { return one(Double(n) / 1000, "k") }
+        if n < decimalUnder { return one(Double(n) / 1000, "k") }
         if n < 1_000_000 { return "\(n / 1000)k" }
         return one(Double(n) / 1_000_000, "M")
     }
@@ -150,6 +150,13 @@ public enum RevealPlan {
     public init() {}
 }
 
+/// When a new answer shows as the answer: when it came in, or later, when its turn stopped being live (`answered`), so
+/// its first blocks aren't skipped while it waited as the turn's last step.
+public func shownSince(_ arrived: Date?, _ answered: Date?) -> Date? {
+    guard let arrived else { return nil }
+    return max(arrived, answered ?? arrived)
+}
+
 extension EnvironmentValues {
     @Entry public var chatFollowing: ChatFollowing?
     /// Starts a reply to an answer: its quote goes into the composer.
@@ -212,6 +219,18 @@ public struct ThreadDot: View {
                 }
             }
         }
+    }
+}
+
+/// Lays its content out whole once and takes `height` of it (all when nil), placed from the top.
+struct RevealHeight: Layout {
+    let height: CGFloat?
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let size = subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) ?? .zero
+        return CGSize(width: size.width, height: height.map { min($0, size.height) } ?? size.height)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil))
     }
 }
 
@@ -303,9 +322,9 @@ public struct AnswerThread<Answer: View, Bar: View>: View {
 
     private func content(revealed: CGFloat?, done: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            answer
-                .padding(.leading, indent)
-                .mask(alignment: .top) { Rectangle().frame(height: revealed) }
+            // Only the uncovered part takes room, so a chat kept at its bottom follows the text as it comes.
+            RevealHeight(height: revealed) { answer.padding(.leading, indent) }
+                .clipped()
             bar
                 .padding(.leading, indent)
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(answerThreadSpace)).midY } action: { barMid = $0 }

@@ -31,7 +31,7 @@ final class ChatThreadTests: XCTestCase {
         XCTAssertEqual(TurnTokens(output: 12_400).label, "12k tokens")
         XCTAssertEqual(TurnTokens(output: 1_250_000).label, "1.2M tokens")
         XCTAssertEqual(TurnTokens(output: 1412, input: 12400, cache: 186000, model: "claude-opus-5-5").detail(took: "14s"),
-                       "Output 1,412\nInput 12k · Cache 186k\nModel claude-opus-5-5 · 14s")
+                       "Output 1,412\nInput 12.4k · Cache 186k\nModel claude-opus-5-5 · 14s")
         XCTAssertEqual(TurnTokens(output: 9).detail(), "Output 9")
     }
 
@@ -94,5 +94,9 @@ final class ChatThreadTests: XCTestCase {
         XCTAssertFalse(RevealPlan.animates(since: fresh, still: true, following: true, total: 2, now: now), "Reduce Motion")
         XCTAssertFalse(RevealPlan.animates(since: fresh, still: false, following: false, total: 2, now: now), "scrolled away or not on screen")
         XCTAssertFalse(RevealPlan.animates(since: now.addingTimeInterval(-3), still: false, following: true, total: 2, now: now), "over")
+        // Timed from when it shows as the answer: its turn stopped being live after it came in.
+        XCTAssertEqual(shownSince(fresh, now), now)
+        XCTAssertEqual(shownSince(fresh, nil), fresh)
+        XCTAssertNil(shownSince(nil, now), "history stays history")
     }
 }

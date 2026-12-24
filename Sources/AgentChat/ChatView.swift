@@ -477,7 +477,7 @@ public struct TurnView: View, Equatable {
             if let answer = turn.answer {
                 // No bubble: the answer hangs off the fold line's thread, which ends in a dot at its actions (B3), and a new
                 // one is uncovered block by block as the line grows with it (A1).
-                AnswerThread(id: answer.id, since: answer.arrived, color: color, top: shown || !(live || !steps.isEmpty || ((avatar != nil || photo != nil) && turn.answer != nil)) ? 0 : 4) {
+                AnswerThread(id: answer.id, since: shownSince(answer.arrived, answered), color: color, top: shown || !(live || !steps.isEmpty || ((avatar != nil || photo != nil) && turn.answer != nil)) ? 0 : 4) {
                     ChatMarkdown(text: answer.text, ink: Theme.ink, size: 12.5, measure: ChatView.measure, thread: true).equatable()
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
