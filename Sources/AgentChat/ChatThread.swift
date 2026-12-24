@@ -174,6 +174,10 @@ let answerThreadSpace = "answerThread"
 struct RevealFrames: PreferenceKey {
     static let defaultValue: [Int: CGRect] = [:]
     static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) { value.merge(nextValue()) { $1 } }
+    /// The same blocks, none moved or resized by a point or more.
+    static func same(_ a: [Int: CGRect], _ b: [Int: CGRect]) -> Bool {
+        a.count == b.count && a.allSatisfy { k, r in b[k].map { abs($0.minY - r.minY) < 1 && abs($0.height - r.height) < 1 } ?? false }
+    }
 }
 
 extension View {
@@ -332,7 +336,9 @@ public struct AnswerThread<Answer: View, Bar: View>: View {
                 .animation(still ? nil : .easeOut(duration: 0.4), value: done)
         }
         .coordinateSpace(name: answerThreadSpace)
-        .onPreferenceChange(RevealFrames.self) { frames = $0 }
+        // Pixel rounding moves every block by a fraction of a point as the uncovered height changes: taken as a change, that
+        // would plan again, uncover again and move them again, a loop that lays the whole answer out many times a frame.
+        .onPreferenceChange(RevealFrames.self) { new in if !RevealFrames.same(frames, new) { frames = new } }
         .overlay(alignment: .topLeading) {
             let y = done ? barMid : max(revealed ?? 0, 4)
             ZStack(alignment: .topLeading) {

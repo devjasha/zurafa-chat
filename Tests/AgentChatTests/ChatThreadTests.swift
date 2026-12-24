@@ -99,4 +99,24 @@ final class ChatThreadTests: XCTestCase {
         XCTAssertEqual(shownSince(fresh, nil), fresh)
         XCTAssertNil(shownSince(nil, now), "history stays history")
     }
+
+    func testBlocksMovedByPixelRoundingAreNotAChange() {
+        let a = [0: CGRect(x: 22, y: 0, width: 660, height: 45), 1: CGRect(x: 22, y: 55, width: 660, height: 53)]
+        XCTAssertTrue(RevealFrames.same(a, a.mapValues { $0.offsetBy(dx: 0, dy: 0.2) }), "a fraction of a point would replan every frame")
+        XCTAssertFalse(RevealFrames.same(a, a.mapValues { $0.offsetBy(dx: 0, dy: 3) }))
+        XCTAssertFalse(RevealFrames.same(a, [0: a[0]!]))
+    }
+
+    #if os(macOS)
+    @MainActor func testAHiddenWindowStopsFollowingSoARunningRevealShowsWhole() {
+        let c = ChatList.Coordinator(), following = ChatFollowing(), scroll = ChatList.ChatScrollView()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = scroll
+        (c.scroll, c.rowEnvironment.following) = (scroll, following)
+        c.occlusion(Notification(name: NSWindow.didChangeOcclusionStateNotification, object: NSWindow()))
+        XCTAssertTrue(following.on, "another window's change leaves the chat alone")
+        c.occlusion(Notification(name: NSWindow.didChangeOcclusionStateNotification, object: window))
+        XCTAssertFalse(following.on, "a window that isn't on screen isn't followed")
+    }
+    #endif
 }

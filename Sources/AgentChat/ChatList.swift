@@ -47,6 +47,8 @@ public struct ChatList: NSViewRepresentable {
         NotificationCenter.default.addObserver(c, selector: #selector(Coordinator.scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
         NotificationCenter.default.addObserver(c, selector: #selector(Coordinator.liveScroll), name: NSScrollView.willStartLiveScrollNotification, object: scroll)
         NotificationCenter.default.addObserver(c, selector: #selector(Coordinator.liveScroll), name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+        // Any window's: the chat's window is known only once it is shown.
+        NotificationCenter.default.addObserver(c, selector: #selector(Coordinator.occlusion(_:)), name: NSWindow.didChangeOcclusionStateNotification, object: nil)
         c.table = table
         c.scroll = scroll
         return scroll
@@ -118,6 +120,13 @@ public struct ChatList: NSViewRepresentable {
                 }
                 shownOnce = true
             }
+        }
+
+        /// A window hidden, minimized or covered (the app hidden too) stops following: a running reveal shows whole at once.
+        /// Shown again, a chat at its bottom follows again.
+        @objc func occlusion(_ note: Notification) {
+            guard let window = scroll?.window, note.object as? NSWindow === window, let following = rowEnvironment.following else { return }
+            if !window.occlusionState.contains(.visible) { following.on = false } else if list?.pinned == true { following.on = true }
         }
 
         private static var motion: Bool { !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
