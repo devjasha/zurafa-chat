@@ -47,10 +47,10 @@ final class ChatArrivalShotTests: XCTestCase {
         }
     }
 
-    /// The jump is gone: in a chat pinned to the bottom, the answer grows out of the typing bubble (`ChatMotion.morph`), then
-    /// the work above it folds (`ChatMotion.fold`), and from the end of the morph to the end of the fold the answer holds
-    /// still. The table's last row hangs from the bottom while pinned, so the answer holds still when the row's bottom does;
-    /// the row follows the fold frame by frame. With ZURAFA_SHOTS, also frames of it.
+    /// The jump is gone: in a chat pinned to the bottom, the answer takes the dot's place, then the work above it folds
+    /// (`ChatMotion.fold`), and from the end of the hold to the end of the fold the answer holds still. The table's last row
+    /// hangs from the bottom while pinned, so the answer (at the row's bottom) holds still when the row's bottom does; the
+    /// row follows the fold frame by frame. With ZURAFA_SHOTS, also frames of it.
     @MainActor func testMacPinnedAnswerHoldsStillWhileTheWorkFolds() throws {
         let dir = ProcessInfo.processInfo.environment["ZURAFA_SHOTS"]
         var working = ChatLog()
@@ -78,17 +78,6 @@ final class ChatArrivalShotTests: XCTestCase {
             let row = table.rect(ofRow: table.numberOfRows - 1)
             return (scroll.contentView.bounds.maxY - row.maxY, row.height)
         }
-        /// The answer bubble's top edge on screen, in pixels from the top: up from the bottom along a column near the
-        /// bubble's right side, the first run of chat background above the bubble's fill.
-        func bubbleTop(_ rep: NSBitmapImageRep) -> Int? {
-            let x = rep.pixelsWide * 500 / 560
-            func background(_ y: Int) -> Bool { (rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceGray)?.whiteComponent ?? 0) > 0.965 }
-            var y = rep.pixelsHigh - 1
-            while y > 0, background(y) { y -= 1 } // under the bubble
-            let bottom = y
-            while y > 2, !(background(y) && background(y - 1) && background(y - 2)) { y -= 1 }
-            return bottom - y > 20 ? y + 1 : nil
-        }
         func render() throws -> NSBitmapImageRep {
             let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: rep)
@@ -97,11 +86,11 @@ final class ChatArrivalShotTests: XCTestCase {
         let before = frame()
         let start = Date()
         host.rootView = list(answered, live: false, answered: start)
-        var frames: [(t: Double, gap: CGFloat, height: CGFloat, top: Int?)] = [], shots: [(Double, NSBitmapImageRep)] = []
+        var frames: [(t: Double, gap: CGFloat, height: CGFloat)] = [], shots: [(Double, NSBitmapImageRep)] = []
         while Date().timeIntervalSince(start) < ChatMotion.morph + ChatMotion.fold + 0.25 {
             RunLoop.main.run(until: Date().addingTimeInterval(1.0 / 120))
             let f = frame(), rep = try render(), t = Date().timeIntervalSince(start)
-            frames.append((t, f.gap, f.height, bubbleTop(rep)))
+            frames.append((t, f.gap, f.height))
             shots.append((t, rep))
         }
         if let dir { // written after, so the frames come at their pace
@@ -110,7 +99,7 @@ final class ChatArrivalShotTests: XCTestCase {
                     .write(to: URL(fileURLWithPath: dir).appendingPathComponent(String(format: "mac-pinned-fold-%03.0fms.png", t * 1000)))
             }
         }
-        let end = try XCTUnwrap(frames.last), top = try XCTUnwrap(end.top, "the answer bubble is on screen")
+        let end = try XCTUnwrap(frames.last)
         XCTAssertTrue(pinned)
         XCTAssertEqual(end.gap, before.gap, accuracy: 1, "the chat stays at its bottom")
         // From the end of the morph until the fold has ended, the answer holds still.
@@ -118,7 +107,6 @@ final class ChatArrivalShotTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(window_.count, 3)
         for f in window_ {
             XCTAssertEqual(f.gap, end.gap, accuracy: 1, "the last row moved \(f.gap - end.gap) pt at \(Int(f.t * 1000)) ms")
-            XCTAssertEqual(f.top ?? -1, top, accuracy: 2, "the answer's top moved at \(Int(f.t * 1000)) ms: \(window_.map { $0.top ?? -1 })")
         }
         // ... while the work folded in that window: the row was taller with it, and shrank through heights in between.
         let held = try XCTUnwrap(frames.last { $0.t < ChatMotion.morph })

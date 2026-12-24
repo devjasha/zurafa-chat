@@ -37,9 +37,19 @@ public struct ChatView: View {
     @State private var endedAt: Date?
     /// When the last turn stopped being live, so its work folds after the answer grew in.
     @State private var answeredAt: Date?
+    /// The answer the next message replies to: its quote shows in the composer and goes ahead of the message.
+    @State private var replyTo: ChatItem?
+    /// Whether the reader follows the chat, for answers being uncovered.
+    @StateObject private var following = ChatFollowing()
 
     public init(agent: ChatAgent, focused: Bool, host: ChatHost, feed: ChatFeed) {
         (self.agent, self.focused, self.host, self.feed) = (agent, focused, host, feed)
+    }
+
+    /// With a reply already started (shots).
+    init(agent: ChatAgent, focused: Bool, host: ChatHost, feed: ChatFeed, replyTo: ChatItem?) {
+        self.init(agent: agent, focused: focused, host: host, feed: feed)
+        _replyTo = State(initialValue: replyTo)
     }
 
     public var body: some View {
@@ -56,13 +66,15 @@ public struct ChatView: View {
                 }
             }
             .padding(.horizontal, 16).padding(.top, feed.problem != nil || (live && turns.isEmpty) ? 16 : 0)
-            .frame(maxWidth: ChatView.width).frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: ChatView.logWidth).frame(maxWidth: .infinity, alignment: .leading)
             ChatList(turns: Array(turns.enumerated()).suffix(shown).map { i, turn in
                          TurnView(turn: turn, agent: m, live: held && i == turns.count - 1, last: i == turns.count - 1,
                                   answered: i == turns.count - 1 ? answeredAt : nil)
                      },
                      earlier: turns.count > shown || feed.hasEarlier ? { earlier(of: turns.count) } : nil,
                      feed: feed, open: host.open, pinned: $pinned, scrolled: $scrolled)
+                .environment(\.chatFollowing, following)
+                .environment(\.chatReply, { replyTo = $0; composing = true })
                 .overlay {
                     if turns.isEmpty, !live, feed.problem == nil, feed.log.statusOnly {
                         ContentUnavailableView {
@@ -92,7 +104,7 @@ public struct ChatView: View {
                 }
             }
             .padding(.horizontal, 12)
-            .frame(maxWidth: ChatView.width).frame(maxWidth: .infinity)
+            .frame(maxWidth: ChatView.composerWidth).frame(maxWidth: .infinity)
             .padding(.bottom, 10)
         }
         .preference(key: ChatScrolled.self, value: scrolled)
@@ -100,6 +112,7 @@ public struct ChatView: View {
             if focused { composing = true }
         }
         .onChange(of: focused) { if focused { composing = true } }
+        .onChange(of: pinned, initial: true) { following.on = pinned }
         .onChange(of: live) { was, now in endedAt = was && !now ? Date() : nil }
         .onChange(of: held) { was, now in answeredAt = was && !now ? Date() : nil }
         // Ends the hold of a turn that stopped without an answer (Esc, an error, a last tool call) even if nothing else redraws.
@@ -126,8 +139,12 @@ public struct ChatView: View {
         return shown + page
     }
 
-    /// A reading column, as in Monocode: a wide pane centers the chat instead of stretching lines.
-    public static let width: CGFloat = 880
+    /// The history's column: a wide pane centers the chat instead of stretching lines. Code and tables use all of it.
+    public static let logWidth: CGFloat = 1120
+    /// The composer's column, narrower than the history.
+    public static let composerWidth: CGFloat = 760
+    /// The longest line of an answer's text.
+    public static let measure: CGFloat = 660
 
     /// The agent waits on a person: a permission prompt can be answered here; anything else in the terminal.
     @ViewBuilder private func blocked(_ m: ChatAgent) -> some View {
@@ -213,7 +230,10 @@ public struct ChatView: View {
     private func composer(_ m: ChatAgent) -> some View {
         var settings = feed.log.settings
         settings.merge(changed)
-        return Composer(draft: $draft, focus: $composing, agent: m.id, dir: m.dir ?? NSHomeDirectory(), upload: host.upload, send: send) {
+        let quote = replyTo.map { a in
+            QuoteChip(title: "\(m.name) \(ReplyQuote.time(a.at))", snippet: ReplyQuote.snippet(a.text), color: agentColor(m, avatar: nil)) { replyTo = nil }
+        }
+        return Composer(draft: $draft, focus: $composing, agent: m.id, dir: m.dir ?? NSHomeDirectory(), upload: host.upload, quote: quote, send: send) {
             // Only Claude Code takes these while it runs; the others show what they started with.
             AgentControls(agent: m.id, settings: settings, change: m.id == "claude" && host.change != nil ? apply : nil, attach: attach)
         }
@@ -259,9 +279,11 @@ public struct ChatView: View {
             draft = ""
             guard !text.isEmpty else { return }
         }
+        if let a = replyTo { text = ReplyQuote.message(text, replyingTo: a.text, at: a.at) }
         host.send(text)
         feed.log.sent(text)
         draft = ""
+        replyTo = nil
         pinned = true
     }
 }
@@ -393,11 +415,8 @@ public struct TurnView: View, Equatable {
     /// Open from the start (shots); nil folds as usual.
     var opened: Bool?
     @State private var open: Bool?
-    @State private var hover = false
     /// Redraws when the fold after the answer starts and ends.
     @State private var tick = 0
-    /// The typing bubble and the answer that takes its place.
-    @Namespace private var bubble
     @Environment(\.pixelAvatar) private var avatar
     @Environment(\.chatPhoto) private var photo
     @Environment(\.accessibilityReduceMotion) private var still
@@ -454,37 +473,23 @@ public struct TurnView: View, Equatable {
                     }
                 }
             }
+            let color = agentColor(agent, avatar: avatar)
             if let answer = turn.answer {
-                // The answer sits in a bubble on the left, the user's on the right; the work between stays bare on its rail.
-                // It grows out of the typing bubble it replaces.
-                ChatMarkdown(text: answer.text, ink: Theme.ink, size: 12.5, since: answer.arrived).equatable()
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .answerBubble()
-                    .matchedGeometryEffect(id: "answer", in: bubble)
-                HStack(spacing: 8) {
-                    Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(answer.text, forType: .string)
-                    } label: { Image(systemName: "doc.on.doc") }
-                        .buttonStyle(.plain).help("Copy the answer")
-                    if let at = answer.at { Text(at, format: .dateTime.hour().minute()) }
+                // No bubble: the answer hangs off the fold line's thread, which ends in a dot at its actions (B3), and a new
+                // one is uncovered block by block as the line grows with it (A1).
+                AnswerThread(id: answer.id, since: answer.arrived, color: color, top: shown ? 0 : 4) {
+                    ChatMarkdown(text: answer.text, ink: Theme.ink, size: 12.5, measure: ChatView.measure, thread: true).equatable()
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } bar: {
+                    AnswerBar(answer: answer, tokens: turn.tokens, took: turn.took, color: color)
                 }
-                .font(.system(size: 10))
-                .foregroundStyle(Theme.ink.opacity(0.4))
-                .opacity(hover || last ? 1 : 0)
             }
-            else if live && agent.state != .blocked {
-                // Where the answer will be, so the chat doesn't jump when it comes. Never while the agent waits on
-                // the user: the approval card stays the last thing.
-                HopDots()
-                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-                    .padding(.horizontal, 14)
-                    .answerBubble()
-                    .matchedGeometryEffect(id: "answer", in: bubble)
+            else if live {
+                // Where the answer will be, so the chat doesn't jump when it comes: the dot breathes while the agent works,
+                // and turns to a hollow yellow ring while it waits on the user.
+                ThreadPending(color: color, waiting: agent.state == .blocked, top: shown ? 0 : 4)
                     .transition(.opacity.animation(ChatMotion.ease(ChatMotion.step)))
-                    .accessibilityLabel("\(agent.name) is working")
             }
             let changed = turn.changedFiles
             if !changed.isEmpty { ChangedFiles(files: changed, dir: agent.dir) }
@@ -492,18 +497,95 @@ public struct TurnView: View, Equatable {
         // The answer takes the bubble's place, also when only the agent's state changed; the work folds after it.
         .animation(still ? nil : ChatMotion.ease(ChatMotion.morph), value: live)
         .task(id: answered) { await FoldAfter.run(answered, still: still) { tick += 1 } }
-        .onHover { hover = $0 }
+    }
+}
+
+/// The thread's color: the Zur's or Hermes' pixel color, else the agent's brand color, else the ink.
+func agentColor(_ agent: ChatAgent, avatar: (avatar: String, color: String)?) -> Color {
+    let rgb = avatar.map { UInt32(PixelAvatar.rgb($0.color)) } ?? agent.icon.color
+    return rgb.map { Color(red: Double($0 >> 16 & 255) / 255, green: Double($0 >> 8 & 255) / 255, blue: Double($0 & 255) / 255) } ?? Theme.ink
+}
+
+/// Under an answer: copy, thumbs up (kept on this Mac only), reply, and what the turn cost in tokens.
+struct AnswerBar: View {
+    let answer: ChatItem
+    let tokens: TurnTokens?
+    let took: String?
+    let color: Color
+    @ObservedObject private var reactions = ChatReactions.shared
+    @Environment(\.chatReply) private var reply
+    @State private var copied = false
+
+    var body: some View {
+        let liked = reactions[answer.id] == "👍"
+        HStack(spacing: 2) {
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(answer.text, forType: .string)
+                copied = true
+            } label: { Label("Copy", systemImage: "doc.on.doc") }
+                .help("Copy the answer")
+            Button { reactions.toggle("👍", on: answer.id) } label: {
+                Image(systemName: liked ? "hand.thumbsup.fill" : "hand.thumbsup").foregroundStyle(liked ? color : Theme.inkSoft)
+            }
+                .help(liked ? "Remove thumbs up" : "Thumbs up (kept on this Mac)")
+                .accessibilityLabel("Thumbs up")
+                .accessibilityAddTraits(liked ? .isSelected : [])
+            if let reply {
+                Button { reply(answer) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+                    .help("Reply to this answer")
+            }
+            Spacer(minLength: 8)
+            if let tokens {
+                Text(tokens.label).font(.system(size: 10.5, design: .monospaced))
+                    .padding(.horizontal, 6).padding(.vertical, 3)
+                    .help(tokens.detail(took: took))
+            }
+        }
+        .buttonStyle(BarButton())
+        .font(.system(size: 11))
+        .foregroundStyle(Theme.inkSoft)
+        .frame(height: 24)
+        .overlay(alignment: .bottomLeading) {
+            if copied {
+                Text("Copied").font(.system(size: 11)).foregroundStyle(Theme.background)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Theme.ink, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .offset(y: -28)
+                    .transition(.opacity)
+                    .task { try? await Task.sleep(for: .seconds(1.2)); withAnimation { copied = false } }
+            }
+        }
+    }
+}
+
+/// A plain button with a soft fill under the pointer, darker and a little smaller while pressed.
+private struct BarButton: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Styled(configuration: configuration) }
+    private struct Styled: View {
+        let configuration: Configuration
+        @State private var hover = false
+        var body: some View {
+            configuration.label
+                .labelStyle(BarLabel())
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .foregroundStyle(hover ? Theme.ink : Theme.inkSoft)
+                .background(Theme.ink.opacity(configuration.isPressed ? 0.14 : hover ? 0.06 : 0), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .scaleEffect(configuration.isPressed ? 0.94 : 1)
+                .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+                .contentShape(Rectangle())
+                .onHover { hover = $0 }
+        }
+    }
+}
+
+private struct BarLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) { configuration.icon; configuration.title }
     }
 }
 
 
-extension View {
-    /// The answer's bubble: a soft fill and hairline in a 16 pt rounded rectangle.
-    fileprivate func answerBubble() -> some View {
-        background(Theme.ink.opacity(0.045), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.ink.opacity(0.08)))
-    }
-}
 
 /// "Claude worked for 1m 56s": the folded work of a turn. While the agent runs, Zurafa's star turns in
 /// place of its glyph and a shimmer runs over its clock; when it answers, the star bursts back into the glyph.
@@ -675,13 +757,25 @@ private struct UserBubble: View {
     let text: String
     var images: [String] = []
     @State private var looking: URL?
+    @Environment(\.chatJump) private var jump
     var body: some View {
+        let quote = ReplyQuote.parse(text)
+        let text = quote?.rest ?? text
         HStack {
             Spacer(minLength: 56)
             VStack(alignment: .leading, spacing: 5) {
                 if !images.isEmpty {
                     SentShots(paths: images, width: 200, load: Self.thumb) { looking = URL(fileURLWithPath: $0) }
                         .padding(.horizontal, -8).padding(.top, -3)
+                }
+                if let quote {
+                    Button { jump?(quote.snippet) } label: {
+                        Text(quote.snippet).font(.system(size: 11.5)).foregroundStyle(Theme.inkSoft).lineLimit(2)
+                            .padding(.horizontal, 8)
+                            .overlay(alignment: .leading) { Capsule().fill(Theme.ink.opacity(0.35)).frame(width: 2) }
+                    }
+                    .buttonStyle(.plain)
+                    .help(quote.time.isEmpty ? "Show the answer" : "Show the answer from \(quote.time)")
                 }
                 if !text.isEmpty { Text(text).font(.system(size: 12)).textSelection(.enabled) }
             }
@@ -941,8 +1035,10 @@ struct ChatMarkdown: View, Equatable {
     let text: String
     let ink: Color
     let size: CGFloat
-    /// When an answer came in: its blocks appear one after another (`reveal`).
-    var since: Date?
+    /// The longest line of its text; code and tables take the whole width.
+    var measure: CGFloat?
+    /// An answer in an `AnswerThread`: its blocks report where they lie, to be uncovered one after another.
+    var thread = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -976,7 +1072,8 @@ struct ChatMarkdown: View, Equatable {
                         Divider()
                     }
                 }
-                .reveal(since, block: i)
+                .frame(maxWidth: block.wide ? nil : measure, alignment: .leading)
+                .revealBlock(thread ? i : nil)
             }
         }
         .font(.system(size: size))
@@ -988,7 +1085,7 @@ struct ChatMarkdown: View, Equatable {
         Text(Memo.inline(t) { (try? AttributedString(markdown: t, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(t) })
     }
 
-    static func == (a: Self, b: Self) -> Bool { a.text == b.text && a.ink == b.ink && a.size == b.size && a.since == b.since }
+    static func == (a: Self, b: Self) -> Bool { a.text == b.text && a.ink == b.ink && a.size == b.size && a.measure == b.measure && a.thread == b.thread }
 }
 
 /// A fenced code block: its language, a copy button, and the code in its syntax colors.
@@ -1092,11 +1189,15 @@ private struct TableCard: View {
 /// The chat's input, as in Monocode: the text on top, the agent's chips and the send button under it.
 public struct Composer<Chips: View>: View {
     public init(draft: Binding<String>, placeholder: String = "Ask, build, / for commands, @ for references…", focus: FocusState<Bool>.Binding, agent: String = "",
-                dir: String? = nil, attached: Binding<[URL]>? = nil, upload: ((URL) async throws -> String)? = nil, send: @escaping () -> Void, @ViewBuilder chips: () -> Chips) {
+                dir: String? = nil, attached: Binding<[URL]>? = nil, upload: ((URL) async throws -> String)? = nil, quote: QuoteChip? = nil,
+                send: @escaping () -> Void, @ViewBuilder chips: () -> Chips) {
         _draft = draft
         (self.placeholder, self.focus, self.agent, self.dir, self.attached, self.send, self.chips) = (placeholder, focus, agent, dir, attached, send, chips())
-        self.upload = upload
+        (self.upload, self.quote) = (upload, quote)
     }
+
+    /// The answer the message replies to, shown above the text.
+    let quote: QuoteChip?
 
     @Binding var draft: String
     let placeholder: String
@@ -1141,6 +1242,7 @@ public struct Composer<Chips: View>: View {
         let ready = !uploading && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.wrappedValue.isEmpty)
         let shown = suggestions
         VStack(alignment: .leading, spacing: 12) {
+            if let quote { quote.padding(.horizontal, -4).padding(.top, -2).transition(.opacity) }
             if !images.wrappedValue.isEmpty { ImageStrip(images: images).opacity(uploading ? 0.5 : 1) }
             if let uploadProblem { Text(uploadProblem).font(.system(size: 12)).foregroundStyle(.red) }
             TextField(placeholder, text: $draft, axis: .vertical)
@@ -1191,6 +1293,7 @@ public struct Composer<Chips: View>: View {
         }
         .animation(.snappy(duration: 0.16), value: shown.isEmpty)
         .animation(.snappy(duration: 0.16), value: images.wrappedValue)
+        .animation(.snappy(duration: 0.16), value: quote?.snippet)
         .zIndex(1)
         .dropDestination(for: URL.self) { urls, _ in
             let dropped = urls.filter { NSImage(contentsOf: $0) != nil }
@@ -1263,6 +1366,29 @@ public struct Composer<Chips: View>: View {
     private func accept(_ s: Suggestion) {
         draft = Completion.accept(s, in: draft)
         focus.wrappedValue = true
+    }
+}
+
+/// The answer a message replies to, in the composer: a bar in the agent's color, who wrote it when, its first line, and ✕.
+public struct QuoteChip: View {
+    let title: String
+    let snippet: String
+    let color: Color
+    let remove: () -> Void
+
+    public var body: some View {
+        HStack(spacing: 8) {
+            Capsule().fill(color).frame(width: 2)
+            Text(title).fontWeight(.semibold).foregroundStyle(Theme.ink)
+            Text(snippet).foregroundStyle(Theme.inkSoft).lineLimit(1).truncationMode(.tail)
+            Spacer(minLength: 0)
+            Button(action: remove) { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)) }
+                .buttonStyle(.plain).foregroundStyle(Theme.inkSoft).help("Don't reply to this answer")
+        }
+        .font(.system(size: 11.5))
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 8).padding(.vertical, 5)
+        .background(Theme.ink.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
 

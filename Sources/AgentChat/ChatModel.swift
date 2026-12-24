@@ -126,6 +126,8 @@ public struct ChatTurn: Identifiable, Equatable {
     /// The notes that only repeat one from the same sender in the last 10 minutes, as "ITEM#INDEX" (the user item's id and
     /// the note's place in its `userNotes`): they show as a checkmark.
     public var repeats: Set<String> = []
+    /// What the agent spent on the turn (zurafa-orch `tokens` lines); nil when the transcript doesn't say.
+    public var tokens: TurnTokens?
 
     /// The notes from other agents that open the turn's fold as its first steps: all but blocked and error notes, which
     /// stay lines of their own (Review).
@@ -135,8 +137,10 @@ public struct ChatTurn: Identifiable, Equatable {
 
     /// The fold's line, in three parts around the sender, whose face goes between: "giratina worked for 2s", or for a turn
     /// notes opened, "giratina · Report from" reshiram "· 2s" (with " +1" for more senders).
+    /// How long the turn worked, "1m 40s"; nil when its times don't say.
+    public var took: String? { start.flatMap { s in end.flatMap { e in e > s ? duration(e.timeIntervalSince(s)) : nil } } }
+
     public func foldTitle(_ name: String) -> (head: String, from: String?, tail: String) {
-        let took = start.flatMap { s in end.flatMap { e in e > s ? duration(e.timeIntervalSince(s)) : nil } }
         var from: [String] = []
         for n in reports where !from.contains(noteSender(n.from).name) { from.append(noteSender(n.from).name) }
         guard let first = from.first else {
@@ -381,6 +385,10 @@ public struct ChatLog {
     public private(set) var settings = AgentSettings()
     /// How full the context is and how much of the plan limit is spent, as the agent last reported.
     public private(set) var usage = AgentUsage()
+    /// Each turn's tokens, by the turn's id (its user item's, or "start").
+    public private(set) var tokens: [String: TurnTokens] = [:]
+    /// The turn `tokens` lines are about: the one the last user item opened.
+    private var turnID = "start"
 
     /// A message typed in the chat, for an agent whose transcript can't show it.
     public mutating func sent(_ text: String) {
@@ -428,6 +436,12 @@ public struct ChatLog {
             if let n = v["limitMinutes"]?.number { usage.limitHours = Int(n / 60) }
             return
         }
+        if kind == "tokens" {
+            guard let out = v["output"]?.number else { return }
+            let int = { (k: String) in v[k]?.number.map { Int($0) } }
+            tokens[turnID] = TurnTokens(output: Int(out), input: int("input"), cache: int("cache"), model: v["model"]?.string)
+            return
+        }
         if kind == "result" {
             guard let i = index[s("for")] else { return }
             items[i].result = s("text")
@@ -437,6 +451,7 @@ public struct ChatLog {
         }
         guard let k = ChatItem.Kind(rawValue: kind), !s("id").isEmpty, index[s("id")] == nil else { return }
         index[s("id")] = items.count
+        if k == .user { turnID = s("id") }
         let edits = (v["edits"]?.array ?? []).compactMap(\.object).map {
             FileEdit(path: $0["path"]?.string ?? "", old: $0["old"]?.string ?? "", new: $0["new"]?.string ?? "")
         }
@@ -462,6 +477,7 @@ public struct ChatLog {
         }
         for i in out.indices where !(live && i == out.count - 1) {
             if out[i].work.last?.kind == .assistant { out[i].answer = out[i].work.removeLast() }
+            out[i].tokens = tokens[out[i].id]
         }
         return joinRepeats(out)
     }
@@ -689,6 +705,11 @@ public enum MarkdownBlock: Equatable {
     case code(language: String, text: String)
     case table([[String]])
     case rule
+
+    /// Code and tables take the history's whole width; text keeps to the reading measure.
+    public var wide: Bool {
+        switch self { case .code, .table: true; default: false }
+    }
 
     public struct ListItem: Equatable {
         public let marker: String

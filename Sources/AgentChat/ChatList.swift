@@ -53,7 +53,9 @@ public struct ChatList: NSViewRepresentable {
     }
 
     public func updateNSView(_ scroll: NSScrollView, context: Context) {
-        context.coordinator.update(self, scheme: context.environment.colorScheme)
+        let env = context.environment
+        context.coordinator.rowEnvironment = (env.chatFollowing, env.chatReply)
+        context.coordinator.update(self, scheme: env.colorScheme)
     }
 
     @MainActor public final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
@@ -62,6 +64,8 @@ public struct ChatList: NSViewRepresentable {
         weak var scroll: ChatScrollView?
         private var list: ChatList?
         private var scheme: ColorScheme = .dark
+        /// What rows get from the chat, which their own hosting views can't inherit.
+        var rowEnvironment: (following: ChatFollowing?, reply: ((ChatItem) -> Void)?) = (nil, nil)
         private var rows: [Row] = []
         private var width: CGFloat = 0
         private var lastOffset: CGFloat = 0
@@ -138,6 +142,15 @@ public struct ChatList: NSViewRepresentable {
             scroll.reflectScrolledClipView(scroll.contentView)
         }
 
+        /// Shows the answer a reply quotes (found by its first line); the chat stops following the bottom.
+        func jump(to snippet: String) {
+            guard let table, let list, let index = rows.firstIndex(where: {
+                if case .turn(let t) = $0, let a = t.turn.answer { ReplyQuote.snippet(a.text) == snippet } else { false }
+            }) else { return }
+            list.pinned = false
+            table.scrollRowToVisible(index)
+        }
+
         @objc func liveScroll(_ note: Notification) { liveScrolling = note.name == NSScrollView.willStartLiveScrollNotification }
 
         /// Unpins when the reader scrolls up, pins again near the bottom. Rows growing under a still offset change neither,
@@ -173,8 +186,10 @@ public struct ChatList: NSViewRepresentable {
             }
             guard let open = list?.open else { return view }
             return AnyView(view
-                .padding(.horizontal, 16).frame(maxWidth: ChatView.width).frame(maxWidth: .infinity)
-                .environment(\.openChatFile, open).environment(\.colorScheme, scheme))
+                .padding(.horizontal, 16).frame(maxWidth: ChatView.logWidth).frame(maxWidth: .infinity)
+                .environment(\.openChatFile, open).environment(\.colorScheme, scheme)
+                .environment(\.chatFollowing, rowEnvironment.following).environment(\.chatReply, rowEnvironment.reply)
+                .environment(\.chatJump) { [weak self] in self?.jump(to: $0) })
         }
 
         public func tableView(_ tableView: NSTableView, heightOfRow index: Int) -> CGFloat {
