@@ -52,6 +52,8 @@ and put its `box` in the page. The host:
 - optionally `faces()`: more Zur names whose notes in the chat show their face (`zurFace`), as on the Mac `chatFaces`
 - optionally `noteZur(from)`: a note sender's pixel avatar as a 12×12 canvas (shown freestanding) and its colour,
   `{ face, color }`, or null for a sender that is no Zur
+- optionally `color()`: the agent's colour (#rrggbb) for the line, the dot, 👍 and reply quotes: its Zur's pixel colour, else
+  its program's brand colour. Without it, the colour of `noteZur(agentName)`, else the ink
 - optionally `openPane(pane)`: shows a pane; an approval note's Review button opens it (nothing is answered from the note)
 - optionally `pasteThumb(path, max)`: a sent screenshot as `{ data, mime }` (base64), the daemon's `ui.paste_thumb`;
   max 0 is the whole file, for the lightbox. A rejection shows "Screenshot no longer on the Mac"

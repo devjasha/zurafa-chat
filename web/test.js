@@ -210,22 +210,93 @@ test('markdown: long lines render fast', () => {
   }
 });
 
-test('an answer arrives: blocks rise one after another, the work folds after it, nothing waits with Reduce Motion', () => {
-  const { motion, reveal } = globalThis.ZurafaChat;
-  const answer = (arrived) => reveal(md('one\n\ntwo\n\nthree\n\nfour\n\nfive\n\nsix\n\nseven'), { arrived });
-  const delays = (m) => m.children.map((b) => (b.className.includes('reveal') ? parseInt(b.style.animationDelay) : null));
-  assert.deepEqual(delays(answer(Date.now())), [0, 50, 100, 150, 200, 250, 270], 'top-level blocks, 50 ms apart, the last starting by 270 ms');
-  // A redraw 300 ms in carries on where it was instead of starting over: the first three are done, the rest are partway.
-  const later = delays(answer(Date.now() - 300)), want = [null, null, null, -150, -100, -50, -30];
-  assert.ok(later.every((d, i) => (d === null ? want[i] === null : Math.abs(d - want[i]) <= 3)), `${later}`);
-  assert.deepEqual(delays(answer(undefined)), Array(7).fill(null), 'history shows at once');
-  reduceMotion = true;
-  assert.deepEqual(delays(answer(Date.now())), Array(7).fill(null), 'Reduce Motion: no fade and no stagger');
-  reduceMotion = false;
-  // The fold starts when the answer has grown (morph() delays it by motion.morph), so one thing moves at a time; the
-  // frames of the pinned chat holding still through both are checked in a real web view (ChatArrivalShotTests).
-  assert.deepEqual([motion.morph, motion.fold, motion.ease], [300, 200, 'cubic-bezier(0.2, 0.8, 0.2, 1)']);
-  assert.ok(motion.lastStart + motion.block <= motion.morph + motion.fold, 'the answer is in before the work has folded');
+test('an answer arrives: block reveal plan (A1, Victini)', () => {
+  const S = 1.8, { motion } = globalThis.ZurafaChat;
+  assert.deepEqual([motion.speed, motion.line, motion.fold], [1.8, 19, 200]);
+  // 220 ms a line, capped at 900 ms, both × S; the next block 260 ms × S after.
+  assert.deepEqual(M.plan([1, 2], S).map((b) => [b.start, Math.round(b.duration)]), [[0, 396], [Math.round(396 + 468), 792]]);
+  assert.equal(M.plan([10], S)[0].duration, 900 * S, '900 ms × S cap');
+  assert.equal(M.plan([4], 1)[0].duration, 880);
+  // More than 2 waiting behind a block: 250 ms (not × S) and no pause after it.
+  const p = M.plan([1, 1, 1, 1, 1], S);
+  assert.deepEqual(p.map((b) => b.duration), [250, 250, 220 * S, 220 * S, 220 * S]);
+  assert.deepEqual(p.slice(0, 3).map((b) => b.start), [0, 250, 500]);
+  assert.equal(p[3].start, 500 + 220 * S + 260 * S);
+  // Where the plan is at t: the block revealing and how far, or done.
+  const q = M.plan([1, 1], 1);
+  assert.deepEqual(M.revealed(q, 0), { index: 0, progress: 0 });
+  assert.deepEqual(M.revealed(q, 110), { index: 0, progress: 0.5 });
+  assert.deepEqual(M.revealed(q, 300), { index: 1, progress: 0 }, 'the pause: the next one has not started');
+  assert.deepEqual(M.revealed(q, 480 + 220), { index: 2, progress: 1 });
+  assert.deepEqual(M.revealed(q, -50), { index: 0, progress: 0 }, 'before the start (the work still folding)');
+  // At once: history, already shown, Reduce Motion, a hidden window, a chat not stuck at its bottom.
+  const live = { arrived: 1, stuck: true };
+  assert.equal(M.instant(live), false);
+  assert.equal(M.instant({ ...live, arrived: undefined }), true, 'history');
+  assert.equal(M.instant({ ...live, shown: true }), true);
+  assert.equal(M.instant({ ...live, reduced: true }), true, 'Reduce Motion');
+  assert.equal(M.instant({ ...live, hidden: true }), true);
+  assert.equal(M.instant({ ...live, stuck: false }), true, 'scrolled away');
+});
+
+test('a tokens line goes to the turn of the last user item, replacing what it had', () => {
+  const c = M.newChat(), tok = (output, x) => M.chatLine(c, { kind: 'tokens', output, ...x });
+  tok(12);
+  assert.deepEqual(c.tokens.start, { output: 12, input: undefined, cache: undefined, model: undefined }, 'before any user item: the start');
+  M.chatLine(c, { kind: 'user', id: 'u1', text: 'hi' });
+  tok(40, { model: 'claude-opus-5-5' });
+  tok(1412, { input: 12400, cache: 186000, model: 'claude-opus-5-5' });
+  assert.deepEqual(c.tokens.u1, { output: 1412, input: 12400, cache: 186000, model: 'claude-opus-5-5' }, 'replaced, not added');
+  M.chatLine(c, { kind: 'assistant', id: 'a1', text: 'Done.' });
+  M.chatLine(c, { kind: 'user', id: 'u2', text: 'more' });
+  tok(86);
+  assert.equal(c.tokens.u2.output, 86, 'a new user item starts a new turn');
+  M.chatLine(c, { kind: 'assistant', id: 'a2', text: 'Ok.' });
+  const t = M.turns(c.items, false, c.tokens);
+  assert.deepEqual(t.map((x) => x.tokens?.output), [1412, 86]);
+  assert.equal(M.turns(c.items, false)[0].tokens, undefined);
+  M.read(c, { lines: [], next: 0, over: true });
+  assert.deepEqual(c.tokens, {}, 'starting over drops them');
+  // Labels and the tooltip.
+  assert.deepEqual([86, 1412, 9999, 12000, 186000, 1.2e6, 12.5e6].map((n) => M.compact(n)), ['86', '1.4k', '10k', '12k', '186k', '1.2M', '13M']);
+  assert.equal(M.tokenLabel({ output: 1412 }), '1.4k tokens');
+  assert.equal(M.tokenLabel({ output: 86 }), '86 tokens');
+  assert.equal(M.tokenTip({ output: 1412, input: 12400, cache: 186000, model: 'claude-opus-5-5' }, '14s'), 'Output 1,412\nInput 12.4k · Cache 186k\nModel claude-opus-5-5 · 14s');
+  assert.equal(M.tokenTip({ output: 5 }, null), 'Output 5', 'each part only if known');
+  assert.equal(M.tokenTip({ output: 5, cache: 0 }, '2s'), 'Output 5\nCache 0\n2s');
+});
+
+test('a reply: the quote prefix it sends, and the bubble reading it back', () => {
+  assert.equal(M.snippet('## Three places\n\nmore'), 'Three places');
+  assert.equal(M.snippet('\n- **Bold** `ChatView.width` and [doc](https://x.org) *it*'), 'Bold ChatView.width and doc it');
+  assert.equal(M.snippet('chat_items and a*b'), 'chat_items and a*b');
+  assert.equal(M.snippet('```js\nlet a\n```'), 'let a');
+  const long = 'x'.repeat(130), s = M.snippet(long);
+  assert.deepEqual([[...s].length, s.at(-1)], [121, '…']);
+  assert.equal(M.snippet('y'.repeat(120)), 'y'.repeat(120), 'exactly 120: not cut');
+  assert.equal(M.hhmm(new Date(2026, 11, 24, 9, 5)), '09:05');
+  const sent = M.replyQuote('15:04', 'Three places use ChatView.width') + 'Do it.\nBoth.';
+  assert.equal(sent, '> [Reply 15:04] Three places use ChatView.width\n\nDo it.\nBoth.');
+  assert.deepEqual(M.parseReply(sent), { time: '15:04', snippet: 'Three places use ChatView.width', text: 'Do it.\nBoth.' });
+  assert.equal(M.parseReply('> a quote\n\ntext'), null);
+  assert.equal(M.parseReply('hi > [Reply 15:04] x\n\ny'), null, 'only at the start');
+  // Through userNotes, as the bubble gets it (a screenshot's @path goes ahead of it).
+  const [u] = M.userNotes(`@/tmp/zurafa-paste-1.png ${sent}`);
+  assert.deepEqual([u.images, M.parseReply(u.text).text], [['/tmp/zurafa-paste-1.png'], 'Do it.\nBoth.']);
+});
+
+test('reactions are kept in localStorage "chatReactions", one per answer', () => {
+  const data = {}, store = { getItem: (k) => data[k] ?? null, setItem: (k, v) => { data[k] = String(v); } };
+  assert.deepEqual(M.reactions(store), {});
+  assert.equal(M.react('a1', '👍', store), '👍');
+  assert.equal(M.react('a2', '❤️', store), '❤️');
+  assert.deepEqual(JSON.parse(data.chatReactions), { a1: '👍', a2: '❤️' });
+  assert.equal(M.react('a2', '✓', store), '✓', 'another kind replaces it');
+  assert.equal(M.react('a1', '👍', store), null, 'the same again takes it off');
+  assert.deepEqual(M.reactions(store), { a2: '✓' });
+  data.chatReactions = 'not json';
+  assert.deepEqual(M.reactions(store), {});
+  assert.equal(M.reactions(undefined).a1, undefined, 'no storage: nothing');
 });
 
 // Variant C and the repeat rule (Fix 2): the same cases as CrewReportTests.swift.
